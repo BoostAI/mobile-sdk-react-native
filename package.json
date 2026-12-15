@@ -18,6 +18,8 @@
     "!android/build",
     "!android/.gradle",
     "!android/libs",
+    "!android/src/test",
+    "!ios-tests",
     "!ios/build",
     "!**/__tests__",
     "!**/__fixtures__",

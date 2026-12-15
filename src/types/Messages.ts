@@ -30,8 +30,8 @@ export interface APIMessage {
 }
 
 export interface Response {
-  /** Unique response ID */
-  id: string | null;
+  /** Unique response ID (omitted when the server sends none) */
+  id?: string;
   /** Message source (bot or client) */
   source: SourceType;
   /** Language code (BCP-47) */
