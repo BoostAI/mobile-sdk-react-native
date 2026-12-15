@@ -21,19 +21,22 @@ Tabs:
 
 ```sh
 # 1. Library: installs its dev tools and builds lib/
-npm install
+npm ci
 
 # 2. Example app: copies the library from the parent folder into node_modules
 cd RNBoostAIExample
-npm install
+npm ci
 
 # 3. iOS only
 cd ios && pod install && cd ..
 ```
 
+`npm ci` installs exactly what the lockfiles say and leaves them untouched. Use `npm install` only when you
+change dependencies.
+
 The example depends on the library as `file:..` with `install-links=true` (see `.npmrc`), so npm copies
 the package instead of symlinking it, the way an app would get it from npm. **After changing library code**,
-run `npm install` in `RNBoostAIExample` again (or `../setup-and-tools/install-local-boostai.sh`, below), then
+run `npm ci` in `RNBoostAIExample` again (or `../setup-and-tools/install-local-boostai.sh`, below), then
 rebuild the app.
 
 ## Run on an iPhone
@@ -61,12 +64,20 @@ npm start            # Metro, in one terminal
 npm run ios          # in another
 ```
 
+Standalone, without Metro: `npx react-native run-ios --simulator "iPhone 17" --mode Release`.
+
 ## Run on Android
+
+Enable **USB debugging** on the phone (Settings → System → Developer options) and connect it, or start an
+emulator. Check that `adb devices` lists it.
 
 ```sh
 npm start
 npm run android
 ```
+
+Standalone, without Metro: `npx react-native run-android --mode release` (signed with the debug keystore,
+which is fine for testing).
 
 The app needs Kotlin ≥ 2.3.0, which `android/build.gradle` already sets (see "Android requirements" in the
 library README).
