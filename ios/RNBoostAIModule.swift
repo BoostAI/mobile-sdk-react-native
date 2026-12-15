@@ -240,7 +240,7 @@ class RNBoostAIModule: RCTEventEmitter {
     @objc
     func getConversationId(_ resolve: @escaping RCTPromiseResolveBlock,
                            reject: @escaping RCTPromiseRejectBlock) {
-        DispatchQueue.main.async { resolve(ChatBackend.shared.conversationId) }
+        DispatchQueue.main.async { resolve(ChatBackend.shared.conversationId ?? NSNull()) }
     }
 
     @objc

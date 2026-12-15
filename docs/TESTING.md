@@ -194,7 +194,7 @@ Legend: **J** = JS unit, **N** = native unit (A = Android, I = iOS), **D** = on-
 |---|---|---|---|---|---|
 | `initialize(domain)` | ✔ | | 01 | | Resolves the server config (same shape as `getConfig`); fires `onConfigReceived` |
 | `setCustomConfig(config)` | ✔ | A/I | 04, 37 | 38 | Resolves `null`; rejects `CONFIG_ERROR` on undecodable input; camelCase message keys accepted; applies globally (modal, ChatView, avatar, headless start) |
-| `getConfig()` | ✔ | A/I | 02, 03 | | Server config in camelCase; identical fingerprint on both |
+| `getConfig()` | ✔ | A/I | 02, 03 | | Server config in camelCase; identical fingerprint on both except one SDK-inherent default: iOS reports `chatPanel.settings.triggerActionOnResume: false` when the server omits it, Android omits the key (SDK default `null`) |
 | `setLanguageCode(code)` | ✔ | | 36, 37 | | Sets `ChatBackend.languageCode` |
 | `setUserToken(t\|null)` | ✔ | | 34 | | `null` clears |
 | `setConversationId(id\|null)` | ✔ | | 24 | | Next `resume()` resumes that id |
@@ -237,10 +237,10 @@ Legend: **J** = JS unit, **N** = native unit (A = Android, I = iOS), **D** = on-
 | Event | J | N | D | M | Expected |
 |---|---|---|---|---|---|
 | `BoostAI:onMessageReceived` `{message}` | ✔ | A/I (converter) | 40 | | Fires for every API message, also headless |
-| `BoostAI:onConfigReceived` `{config}` | ✔ | A/I (converter) | 41 | | Fires on `initialize`/config refresh, same converter as `getConfig` |
+| `BoostAI:onConfigReceived` `{config}` | ✔ | A/I (converter) | 41 | | Fires when the config is fetched from the network (first `initialize`, VAN switch); not when `initialize` returns the cached config. Same converter as `getConfig` |
 | `BoostAI:onBackendEvent` `{type, detail?}` | ✔ | | 42 | ✔ | `detail` forwarded as JSON (Android was dropping it before June) |
 | `BoostAI:onError` `{error, code?, body?}` | ✔ | | 33, 42 | | See rule above |
-| `BoostAI:onUIEvent` `{event, detail?}` | ✔ | | 38, 39 | ✔ | Fires on chat open/close and UI actions on both |
+| `BoostAI:onUIEvent` `{event, detail?}` | ✔ | | 38, 39 | ✔ | Fires on chat open/close and UI actions on both. SDK-inherent: when a chat panel opens on an existing conversation, Android also fires `conversationIdChanged` + `conversationReferenceChanged` (its panel doesn't seed the id from the backend); iOS doesn't |
 
 ### Views
 
