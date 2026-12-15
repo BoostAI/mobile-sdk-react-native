@@ -374,10 +374,15 @@ class RNBoostAIModule: RCTEventEmitter {
             // `ChatBackend.resume` plus the `clean` default `send()` only applies to CommandResume.
             // The response goes through `send()` → `post()` exactly like the SDK's own RESUME
             // (state update, message log, observers, emitEvent handling).
+            let userToken = opt["userToken"] as? String ?? backend.userToken
+            // The stored conversation id only fills in for unauthenticated resumes: the user token
+            // takes precedence (same rule as the Android SDK's `resume`).
+            let conversationId = opt["conversationId"] as? String
+                ?? (userToken == nil ? backend.conversationId : nil)
             let command = RNBoostAIResumeCommand(
                 filterValues: backend.filterValues,
-                conversationId: opt["conversationId"] as? String ?? backend.conversationId,
-                userToken: opt["userToken"] as? String ?? backend.userToken,
+                conversationId: conversationId,
+                userToken: userToken,
                 language: opt["language"] as? String
                     ?? RNBoostAIModule.sharedCustomConfig?.chatPanel?.settings?.startLanguage,
                 clean: backend.clean,
