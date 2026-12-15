@@ -4,6 +4,7 @@ import android.content.res.Resources
 import androidx.annotation.FontRes
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.ReadableMap
+import com.facebook.react.bridge.ReadableType
 import com.facebook.react.bridge.WritableMap
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -43,11 +44,12 @@ object ConfigConverter {
         return ChatConfig(
             messages = map.getMapOrNull("messages")?.let { messagesMap ->
                 val messagesMapResult = mutableMapOf<String, Messages>()
-                messagesMap.toHashMap().forEach { (lang, value) ->
-                    if (value is Map<*, *>) {
-                        @Suppress("UNCHECKED_CAST")
-                        val langMap = Arguments.makeNativeMap(value as Map<String, Any?>)
-                        messagesMapResult[lang] = toMessages(langMap)
+                val languages = messagesMap.keySetIterator()
+                while (languages.hasNextKey()) {
+                    val lang = languages.nextKey()
+                    // Non-object values are skipped
+                    if (messagesMap.getType(lang) == ReadableType.Map) {
+                        messagesMap.getMap(lang)?.let { messagesMapResult[lang] = toMessages(it) }
                     }
                 }
                 messagesMapResult
@@ -183,8 +185,11 @@ object ConfigConverter {
     private fun toFilters(map: ReadableMap): Filters {
         return Filters(
             filterValues = map.getArrayOrNull("filterValues")?.toArrayList()?.mapNotNull { it as? String },
-            options = map.getArrayOrNull("options")?.toArrayList()?.mapNotNull { filterMap ->
-                (filterMap as? Map<*, *>)?.let { toFilter(Arguments.makeNativeMap(it as Map<String, Any?>)) }
+            options = map.getArrayOrNull("options")?.let { options ->
+                // Non-object entries are skipped
+                (0 until options.size()).mapNotNull { i ->
+                    if (options.getType(i) == ReadableType.Map) options.getMap(i)?.let { toFilter(it) } else null
+                }
             }
         )
     }

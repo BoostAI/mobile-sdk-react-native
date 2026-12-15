@@ -216,7 +216,8 @@ object MessageConverter {
         payload.source?.let { map.putString("source", it) }
         payload.style?.let { map.putString("style", it) }
         payload.fullScreen?.let { map.putBoolean("fullScreen", it) }
-        payload.json?.let { map.putMap("json", jsonElementToMap(it)) }
+        // Any JSON shape (object, array, scalar) is passed through as-is, as on iOS
+        payload.json?.let { putJsonElement(map, "json", it) }
         payload.links?.let { map.putArray("links", linksToArray(it)) }
 
         return map
@@ -248,25 +249,11 @@ object MessageConverter {
         return map
     }
 
-    /**
-     * Convert JsonElement to WritableMap/WritableArray
-     */
-    private fun jsonElementToMap(json: JsonElement): WritableMap {
-        return when (json) {
-            is JsonObject -> {
-                val map = Arguments.createMap()
-                json.forEach { (key, value) ->
-                    putJsonElement(map, key, value)
-                }
-                map
-            }
-            else -> {
-                // Wrap non-objects in a value field
-                val map = Arguments.createMap()
-                putJsonElement(map, "value", json)
-                map
-            }
-        }
+    /** Convert a JSON object to a WritableMap, preserving nested shapes. */
+    private fun jsonElementToMap(json: JsonObject): WritableMap {
+        val map = Arguments.createMap()
+        json.forEach { (key, value) -> putJsonElement(map, key, value) }
+        return map
     }
 
     /**

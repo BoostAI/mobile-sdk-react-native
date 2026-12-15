@@ -46,45 +46,60 @@ Files:
 
 ## 2. Native converter unit tests
 
-Android: drafts in `test-designs/android/` (see `test-designs/android/README.md`), not wired yet.
+Android: wired and passing (77 tests, 1 `@Ignore`d known bug), see below.
 iOS: wired and passing, see below and `ios-tests/README.md`.
 
 ### Android — JVM JUnit (`android/src/test/java/...`)
 
-1. Copy the drafts (no `android/src/test` exists yet):
-   `mkdir -p android/src/test && cp -R test-designs/android/src/test/java android/src/test/`
-2. Add to `android/build.gradle`:
-   ```groovy
-   android {
-       testOptions {
-           unitTests {
-               includeAndroidResources = false
-               returnDefaultValues = false   // keep android.jar stubs throwing; Color is handled by Robolectric
-               all { jvmArgs '-XX:+EnableDynamicAgentLoading' }   // MockK inline agent on JDK 21+
-           }
-       }
-   }
-   dependencies {
-       testImplementation 'junit:junit:4.13.2'
-       testImplementation 'io.mockk:mockk:1.14.2'
-       testImplementation 'org.robolectric:robolectric:4.14.1'   // ColorConverter + main Looper only
-   }
-   ```
-   Why: `Arguments.createMap()/createArray()` return JNI-backed `WritableNativeMap/Array` that cannot
-   load on the JVM, so `testutil/BridgeFixtures.kt` uses `mockkStatic(Arguments::class)` to return
-   `JavaOnlyMap/JavaOnlyArray`. Its `jsMap()/jsArray()` wrappers mimic device behaviour (deep
-   `toHashMap()`, numbers as `Double`). `ConfigConverter` still calls `Arguments.makeNativeMap`
-   (messages, filter options), which cannot be stubbed; two tests stay `@Ignore`d until that code reads
-   the values with `getMap()` instead.
-3. Run from the example app. It builds the library from the **copy** in `node_modules`, so sync first:
-   ```sh
-   ./setup-and-tools/install-local-boostai.sh android
-   cd RNBoostAIExample/android && ./gradlew :boostai_mobile-sdk-react-native:testDebugUnitTest
-   ```
-4. Delete `test-designs/` once the tests are wired (the install script rsyncs it into `node_modules` too).
+Run from the example app. It builds the library from the **copy** in `node_modules`, so sync first:
 
-The Android drafts have **not been compiled yet**. Assertions are grouped CONTRACT / CURRENT /
-PENDING DECISION (`@Ignore`).
+```sh
+./setup-and-tools/install-local-boostai.sh android
+cd RNBoostAIExample/android
+./gradlew :boostai_mobile-sdk-react-native:testDebugUnitTest
+./gradlew :boostai_mobile-sdk-react-native:testDebugUnitTest --tests 'com.boostai.reactnative.converters.*'
+```
+
+The project name `:boostai_mobile-sdk-react-native` comes from RN autolinking
+(`./gradlew projects`). Reports: `RNBoostAIExample/node_modules/@boostai/mobile-sdk-react-native/android/build/reports/tests/`.
+
+| File | Runner | Covers |
+|---|---|---|
+| `testutil/BridgeFixtures.kt` | — | `Arguments` + `android.util.Log` stubs, `jsMap()/jsArray()`, `toPlain()`, `keyPaths()` |
+| `converters/ColorConverterTest.kt` | JVM | CSS-order `#RRGGBB`/`#RRGGBBAA` (+ `#RGB`/`#RGBA`) on input and read-back; invalid → null + warning |
+| `converters/ConfigConverterTest.kt` | JVM | customer regression (`filterValues` + `startLanguage` → SDK `ChatConfig`), lossless round-trip of every `ChatPanel` key incl. filter options and messages, getConfig→setCustomConfig equality on SDK objects, explicit nulls, customPayload integers, invalid colours dropped with a warning, camelCase output |
+| `converters/MessageConverterTest.kt` | JVM | enum strings incl. `'unknown'`, camelCase keys, absent keys for null optionals, numbers, ISO-8601 UTC `dateCreated` with millis + `Z`, smartReplies shape, JSON payloads |
+| `converters/JsonConverterTest.kt` | JVM | JS → JSON (`5` and `12345678901` stay integers, fractions stay doubles), JSON → JS via Long/Double (never strings), `putAny` UI-event details |
+| `BoostAIModuleEventsTest.kt` | Robolectric | event names, UI events (camelCase names, JSON-shaped detail, unregistered on `invalidate`), backend events, `onError` (`code: "BACKEND_ERROR"`, `body`) |
+| `BoostAIModuleConfigTest.kt` | Robolectric | filterValues precedence (explicit JS wins, `setFilterValues(null)` → config, `setCustomConfig` only applies changed config values, `start({filterValues})`), headless `start()`/`resume()` language fallback to `startLanguage` |
+
+Wiring (`android/build.gradle`): `testOptions.unitTests { includeAndroidResources = false;
+returnDefaultValues = false; all { jvmArgs '-XX:+EnableDynamicAgentLoading' } }` and
+`testImplementation` junit 4.13.2, mockk 1.14.13, robolectric 4.18.1. Robolectric is only used by the two
+module tests (`Handler(Looper.getMainLooper())`; tests pin `@Config(sdk = [35])`); the converter tests
+run on the plain JVM.
+
+How it works:
+* `Arguments.createMap()/createArray()` return JNI-backed `WritableNativeMap/Array` that cannot load on
+  the JVM (nor under Robolectric), so `stubArgumentsWithJavaOnly()` uses `mockkStatic(Arguments::class)`
+  to return `JavaOnlyMap/JavaOnlyArray`. `jsMap()/jsArray()` mimic the bridge's `ReadableNativeMap`
+  (deep `toHashMap()`, every number a `Double`).
+* `android.util.Log` is a throwing stub (`returnDefaultValues = false`); `stubAndroidLog()` records
+  warnings so tests can assert that an invalid colour was logged.
+* `ConfigConverter` used to decode `messages` and `header.filters.options` through
+  `Arguments.makeNativeMap(toHashMap())`, a JNI round-trip that cannot be stubbed. It now reads the nested
+  values directly (`keySetIterator()`/`getType()`/`getMap()`, `ReadableArray.getMap(i)`), with the same
+  semantics (non-object entries skipped, missing filter `id` still throws).
+* The module tests construct the real `BoostAIModule` with a relaxed MockK `ReactApplicationContext`;
+  `BoostAIModuleConfigTest` wraps the `ChatBackend` singleton with `mockkObject` so `start()`/`resume()`
+  are captured instead of hitting the network, and resets `customConfig`/`filterValues` around each test.
+
+Known bugs are pinned with `@Ignore("known bug: …")`; remove the annotation once fixed:
+* `MessageConverterTest.payloadJsonArray_passesThroughAsArray` — a non-object `payload.json` is wrapped
+  as `{value: …}`; iOS (and TS `json?: any`) pass it through.
+
+`android/src/test` is currently included in the npm package (`package.json#files` has `android`);
+add `"!android/src/test"` to keep it out.
 
 ### iOS — XCTest via podspec `test_spec` (wired, `ios-tests/`)
 

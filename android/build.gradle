@@ -61,6 +61,21 @@ android {
         buildConfig true
     }
 
+    testOptions {
+        unitTests {
+            // Robolectric (only the BoostAIModule*Test classes) needs no merged resources.
+            includeAndroidResources = false
+            // Keep the android.jar stubs throwing: a silently defaulted framework call (0, null,
+            // false) could make an assertion pass for the wrong reason.
+            returnDefaultValues = false
+            all {
+                // MockK attaches its inline instrumentation agent at runtime (JDK 21+ warns,
+                // later JDKs refuse, unless dynamic agent loading is allowed explicitly).
+                jvmArgs '-XX:+EnableDynamicAgentLoading'
+            }
+        }
+    }
+
     namespace 'com.boostai.reactnative'
 }
 
@@ -86,4 +101,9 @@ dependencies {
     // listener, maps unknown chat statuses/functions to UNKNOWN and ships its own IME insets
     // handling for the composer.
     implementation 'com.github.BoostAI:mobile-sdk-android:1.3.2'
+
+    // JVM unit tests (android/src/test, see docs/TESTING.md)
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'io.mockk:mockk:1.14.13'
+    testImplementation 'org.robolectric:robolectric:4.18.1'
 }
