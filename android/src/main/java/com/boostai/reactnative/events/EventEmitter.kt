@@ -22,7 +22,7 @@ class EventEmitter(private val reactContext: ReactApplicationContext) {
      * Send an event to JavaScript
      */
     fun sendEvent(eventName: String, params: WritableMap?) {
-        if (reactContext.hasActiveCatalystInstance()) {
+        if (reactContext.hasActiveReactInstance()) {
             reactContext
                 .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
                 .emit(eventName, params)
@@ -33,6 +33,6 @@ class EventEmitter(private val reactContext: ReactApplicationContext) {
      * Check if React Native context is available
      */
     fun isAvailable(): Boolean {
-        return reactContext.hasActiveCatalystInstance()
+        return reactContext.hasActiveReactInstance()
     }
 }

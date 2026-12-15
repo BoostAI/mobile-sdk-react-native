@@ -1,35 +1,26 @@
 package com.boostai.reactnative
 
-import android.os.Handler
-import android.os.Looper
-import android.util.Log
+import android.os.Bundle
+import android.view.LayoutInflater
 import android.view.View
-import android.view.View.MeasureSpec
-import android.widget.FrameLayout
-import androidx.fragment.app.FragmentActivity
-import com.facebook.react.bridge.ReactApplicationContext
+import android.view.ViewGroup
+import androidx.annotation.DrawableRes
+import androidx.fragment.app.Fragment
 import com.facebook.react.uimanager.ThemedReactContext
 import com.facebook.react.uimanager.ViewGroupManager
 import com.facebook.react.uimanager.annotations.ReactProp
-import no.boostai.sdk.ChatBackend.ChatBackend
 import no.boostai.sdk.UI.AgentAvatarFragment
 
 /**
- * ViewManager for the SDK's [AgentAvatarFragment] — a floating, inset-aware avatar that opens the
- * chat (ChatViewActivity) when tapped. Hosts the official SDK fragment (rather than a plain
- * ImageView) so it gets the SDK's system-bar inset positioning and behaviour.
+ * ViewManager for `<BoostAIAvatarView>`: hosts the SDK's [AgentAvatarFragment] — a floating,
+ * inset-aware avatar that opens the chat (ChatViewActivity) when tapped.
  *
- * `avatarImageResource` is a drawable resource name. Custom styling is taken from the global config
- * (`BoostAI.setCustomConfig`) — Fabric view props can't carry an arbitrary config object, matching
- * how BoostAIChatView works.
+ * `avatarImageResource` is a drawable (or mipmap) resource name and may change at any time.
+ * Styling comes from the live global config (`BoostAI.setCustomConfig`): the fragment is created
+ * without a config snapshot, so ChatViewActivity resolves `ChatBackend.customConfig` when the
+ * avatar is tapped — a later `setCustomConfig` applies.
  */
-class BoostAIAvatarViewManager(
-    private val reactContext: ReactApplicationContext
-) : ViewGroupManager<FrameLayout>() {
-
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private var avatarFragment: AgentAvatarFragment? = null
-    private var avatarImageResId: Int? = null
+class BoostAIAvatarViewManager : ViewGroupManager<BoostAIAvatarView>() {
 
     companion object {
         const val REACT_CLASS = "BoostAIAvatarView"
@@ -37,100 +28,81 @@ class BoostAIAvatarViewManager(
 
     override fun getName(): String = REACT_CLASS
 
-    override fun createViewInstance(reactContext: ThemedReactContext): FrameLayout {
-        // Custom FrameLayout that forces a layout pass through to the embedded fragment view —
-        // Fabric does not propagate layout to fragment children automatically.
-        val container = object : FrameLayout(reactContext) {
-            override fun requestLayout() {
-                super.requestLayout()
-                post {
-                    if (width > 0 && height > 0) {
-                        measure(
-                            MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
-                            MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY)
-                        )
-                        layout(left, top, right, bottom)
-                    }
-                }
-            }
-
-            override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-                super.onLayout(changed, l, t, r, b)
-                val w = r - l
-                val h = b - t
-                for (i in 0 until childCount) {
-                    val child = getChildAt(i)
-                    if (w > 0 && h > 0) {
-                        child.measure(
-                            MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
-                            MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY)
-                        )
-                        child.layout(0, 0, w, h)
-                    }
-                }
-            }
-        }
-
-        container.id = View.generateViewId()
-
-        container.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) {
-                container.removeOnAttachStateChangeListener(this)
-                mainHandler.post { initAvatarFragment(reactContext, container) }
-            }
-
-            override fun onViewDetachedFromWindow(v: View) {}
-        })
-
-        return container
-    }
-
-    private fun initAvatarFragment(context: ThemedReactContext, container: FrameLayout) {
-        val activity = context.currentActivity as? FragmentActivity
-        if (activity == null) {
-            Log.e("BoostAIAvatarView", "Current activity is not a FragmentActivity")
-            return
-        }
-        activity.runOnUiThread {
-            try {
-                val fragment = AgentAvatarFragment(avatarImageResId, ChatBackend.customConfig)
-                avatarFragment = fragment
-                activity.supportFragmentManager.beginTransaction()
-                    .replace(container.id, fragment, "agent_avatar_fragment")
-                    .commitNow()
-
-                container.post {
-                    container.requestLayout()
-                    for (i in 0 until container.childCount) {
-                        container.getChildAt(i)?.requestLayout()
-                    }
-                }
-            } catch (e: Exception) {
-                Log.e("BoostAIAvatarView", "Error initializing avatar fragment", e)
-            }
-        }
-    }
+    override fun createViewInstance(reactContext: ThemedReactContext): BoostAIAvatarView =
+        BoostAIAvatarView(reactContext)
 
     @ReactProp(name = "avatarImageResource")
-    fun setAvatarImageResource(view: FrameLayout, resourceName: String?) {
-        if (resourceName.isNullOrBlank()) return
-        // Look in drawable first, then mipmap (launcher-style icons live in mipmap).
-        var resId = reactContext.resources.getIdentifier(
-            resourceName, "drawable", reactContext.packageName
-        )
-        if (resId == 0) {
-            resId = reactContext.resources.getIdentifier(
-                resourceName, "mipmap", reactContext.packageName
-            )
+    fun setAvatarImageResource(view: BoostAIAvatarView, resourceName: String?) {
+        view.setAvatarImage(resolveImageResource(view, resourceName))
+    }
+
+    override fun onDropViewInstance(view: BoostAIAvatarView) {
+        super.onDropViewInstance(view)
+        view.dispose()
+    }
+
+    override fun needsCustomLayoutForChildren(): Boolean = true
+
+    /** Look the name up as a drawable first, then as a mipmap (launcher-style icons live there). */
+    @DrawableRes
+    private fun resolveImageResource(view: View, resourceName: String?): Int? {
+        if (resourceName.isNullOrBlank()) return null
+        val resources = view.context.resources
+        val packageName = view.context.packageName
+        return listOf("drawable", "mipmap")
+            .map { type -> resources.getIdentifier(resourceName, type, packageName) }
+            .firstOrNull { it != 0 }
+    }
+}
+
+/** The native view behind `<BoostAIAvatarView>`: hosts one [RNAgentAvatarFragment]. */
+class BoostAIAvatarView(context: ThemedReactContext) : FragmentHostLayout(context) {
+
+    override val logTag = "BoostAIAvatarView"
+
+    @DrawableRes
+    private var avatarImageResId: Int? = null
+
+    override fun createFragment(): Fragment = RNAgentAvatarFragment().also {
+        it.avatarImageResource = avatarImageResId
+        it.host = this
+    }
+
+    override fun onFragmentRemoved(removed: Fragment) {
+        (removed as? RNAgentAvatarFragment)?.host = null
+    }
+
+    /** Apply a new avatar image, also when the fragment is already showing. Null clears it. */
+    fun setAvatarImage(@DrawableRes resId: Int?) {
+        avatarImageResId = resId
+        val avatar = fragment as? RNAgentAvatarFragment ?: return
+        avatar.avatarImageResource = resId
+        if (avatar.view != null) {
+            if (resId != null) avatar.imageView.setImageResource(resId)
+            else avatar.imageView.setImageDrawable(null)
         }
-        if (resId != 0) {
-            avatarImageResId = resId
-            avatarFragment?.avatarImageResource = resId
+    }
+}
+
+/**
+ * [AgentAvatarFragment] as embedded in a React Native view. A copy re-created by FragmentManager
+ * from saved state has no [host] (React Native rebuilds the view from JS), so it gets no view and
+ * removes itself — see [RNChatViewFragment].
+ */
+class RNAgentAvatarFragment : AgentAvatarFragment(null, null) {
+
+    internal var host: BoostAIAvatarView? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (host == null) {
+            parentFragmentManager.beginTransaction().remove(this).commitAllowingStateLoss()
         }
     }
 
-    override fun onDropViewInstance(view: FrameLayout) {
-        super.onDropViewInstance(view)
-        avatarFragment = null
-    }
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View? = if (host == null) null else super.onCreateView(inflater, container, savedInstanceState)
 }

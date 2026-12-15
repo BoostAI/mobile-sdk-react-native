@@ -8,6 +8,10 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.longOrNull
 import no.boostai.sdk.ChatBackend.Objects.Response.APIMessage
 import no.boostai.sdk.ChatBackend.Objects.Response.ConversationResult
 import no.boostai.sdk.ChatBackend.Objects.Response.ConversationState
@@ -22,9 +26,12 @@ import java.util.*
  * Converts Kotlin SDK message objects to React Native WritableMap
  */
 object MessageConverter {
-    private val dateFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSSSS", Locale.US).apply {
-        timeZone = TimeZone.getTimeZone("UTC")
-    }
+    /** ISO-8601 UTC with milliseconds and `Z`, e.g. `2026-12-15T10:00:00.123Z` (same as iOS). */
+    private fun formatDate(date: Date): String =
+        // SimpleDateFormat is not thread-safe, and converters run on several threads
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+            .apply { timeZone = TimeZone.getTimeZone("UTC") }
+            .format(date)
 
     /**
      * Convert APIMessage to WritableMap
@@ -164,7 +171,7 @@ object MessageConverter {
 
         response.avatarUrl?.let { map.putString("avatarUrl", it) }
         response.dateCreated?.let {
-            map.putString("dateCreated", dateFormat.format(it))
+            map.putString("dateCreated", formatDate(it))
         }
         response.feedback?.let { map.putString("feedback", it) }
         response.sourceUrl?.let { map.putString("sourceUrl", it) }
@@ -274,6 +281,53 @@ object MessageConverter {
         }
     }
 
+    /**
+     * Write an arbitrary SDK value (e.g. a `BoostUIEvents` detail) into [map], keeping its shape:
+     * strings, numbers and booleans as such, lists/arrays as arrays, maps as objects. Anything else
+     * falls back to its string form.
+     */
+    fun putAny(map: WritableMap, key: String, value: Any?) {
+        when (value) {
+            null -> map.putNull(key)
+            is String -> map.putString(key, value)
+            is Boolean -> map.putBoolean(key, value)
+            is Int -> map.putInt(key, value)
+            is Number -> map.putDouble(key, value.toDouble())
+            is JsonElement -> putJsonElement(map, key, value)
+            is Map<*, *> -> map.putMap(key, anyMapToWritable(value))
+            is Iterable<*> -> map.putArray(key, anyListToWritable(value))
+            is Array<*> -> map.putArray(key, anyListToWritable(value.asIterable()))
+            else -> map.putString(key, value.toString())
+        }
+    }
+
+    private fun pushAny(array: WritableArray, value: Any?) {
+        when (value) {
+            null -> array.pushNull()
+            is String -> array.pushString(value)
+            is Boolean -> array.pushBoolean(value)
+            is Int -> array.pushInt(value)
+            is Number -> array.pushDouble(value.toDouble())
+            is JsonElement -> pushJsonElement(array, value)
+            is Map<*, *> -> array.pushMap(anyMapToWritable(value))
+            is Iterable<*> -> array.pushArray(anyListToWritable(value))
+            is Array<*> -> array.pushArray(anyListToWritable(value.asIterable()))
+            else -> array.pushString(value.toString())
+        }
+    }
+
+    private fun anyMapToWritable(value: Map<*, *>): WritableMap {
+        val map = Arguments.createMap()
+        value.forEach { (k, v) -> putAny(map, k.toString(), v) }
+        return map
+    }
+
+    private fun anyListToWritable(value: Iterable<*>): WritableArray {
+        val array = Arguments.createArray()
+        value.forEach { pushAny(array, it) }
+        return array
+    }
+
     private fun jsonElementToArray(json: JsonElement): WritableArray {
         return when (json) {
             is JsonArray -> {
@@ -295,23 +349,13 @@ object MessageConverter {
     private fun putJsonElement(map: WritableMap, key: String, element: JsonElement) {
         when (element) {
             is JsonNull -> map.putNull(key)
-            is JsonPrimitive -> {
-                when {
-                    element.isString -> map.putString(key, element.content)
-                    element.content == "true" || element.content == "false" ->
-                        map.putBoolean(key, element.content.toBoolean())
-                    else -> {
-                        // Try as number
-                        try {
-                            if (element.content.contains(".")) {
-                                map.putDouble(key, element.content.toDouble())
-                            } else {
-                                map.putInt(key, element.content.toInt())
-                            }
-                        } catch (e: NumberFormatException) {
-                            map.putString(key, element.content)
-                        }
-                    }
+            is JsonPrimitive -> when {
+                element.isString -> map.putString(key, element.content)
+                element.booleanOrNull != null -> map.putBoolean(key, element.boolean)
+                else -> when (val number = jsonNumber(element)) {
+                    null -> map.putString(key, element.content)
+                    is Int -> map.putInt(key, number)
+                    else -> map.putDouble(key, number.toDouble())
                 }
             }
             is JsonArray -> map.putArray(key, jsonElementToArray(element))
@@ -322,27 +366,30 @@ object MessageConverter {
     private fun pushJsonElement(array: WritableArray, element: JsonElement) {
         when (element) {
             is JsonNull -> array.pushNull()
-            is JsonPrimitive -> {
-                when {
-                    element.isString -> array.pushString(element.content)
-                    element.content == "true" || element.content == "false" ->
-                        array.pushBoolean(element.content.toBoolean())
-                    else -> {
-                        // Try as number
-                        try {
-                            if (element.content.contains(".")) {
-                                array.pushDouble(element.content.toDouble())
-                            } else {
-                                array.pushInt(element.content.toInt())
-                            }
-                        } catch (e: NumberFormatException) {
-                            array.pushString(element.content)
-                        }
-                    }
+            is JsonPrimitive -> when {
+                element.isString -> array.pushString(element.content)
+                element.booleanOrNull != null -> array.pushBoolean(element.boolean)
+                else -> when (val number = jsonNumber(element)) {
+                    null -> array.pushString(element.content)
+                    is Int -> array.pushInt(number)
+                    else -> array.pushDouble(number.toDouble())
                 }
             }
             is JsonArray -> array.pushArray(jsonElementToArray(element))
             is JsonObject -> array.pushMap(jsonElementToMap(element))
         }
+    }
+
+    /**
+     * Parse a non-string JSON primitive as a number: an [Int] when it fits, otherwise a [Long]
+     * or [Double] (big integers and exponent notation such as `1e3`). JS numbers are doubles,
+     * so a Long beyond 2^53 loses precision exactly as it would in `JSON.parse`. Returns null
+     * when the content is not numeric.
+     */
+    private fun jsonNumber(element: JsonPrimitive): Number? {
+        element.longOrNull?.let { long ->
+            return if (long in Int.MIN_VALUE..Int.MAX_VALUE) long.toInt() else long
+        }
+        return element.doubleOrNull?.takeIf { it.isFinite() }
     }
 }

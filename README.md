@@ -18,6 +18,31 @@ npm install @boostai/mobile-sdk-react-native
 
 **Requirements:** React Native 0.70.0 or higher
 
+### Android requirements
+
+The bundled Boost.ai Android SDK (1.3.x) is compiled with Kotlin 2.4, so the app must build with
+**Kotlin ≥ 2.3.0** and **compileSdk ≥ 35** (36 recommended, which is what the SDK targets).
+With an older Kotlin (e.g. React Native's default 2.1.20) the build fails with
+`Module was compiled with an incompatible version of Kotlin. The binary version of its metadata is 2.4.0, expected version is 2.1.0`.
+
+Set both the version and the Kotlin Gradle plugin in `android/build.gradle` — React Native's
+template leaves the plugin unversioned, which pins it to React Native's own Kotlin version:
+
+```groovy
+buildscript {
+    ext {
+        compileSdkVersion = 36
+        targetSdkVersion = 36
+        kotlinVersion = "2.3.0"
+    }
+    dependencies {
+        classpath("com.android.tools.build:gradle")
+        classpath("com.facebook.react:react-native-gradle-plugin")
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlinVersion")
+    }
+}
+```
+
 ## Quick Start
 
 ### Initialize the SDK

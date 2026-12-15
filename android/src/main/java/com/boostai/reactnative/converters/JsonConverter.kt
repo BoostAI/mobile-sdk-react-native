@@ -33,10 +33,24 @@ object JsonConverter {
     fun anyToJson(value: Any?): JsonElement = when (value) {
         null -> JsonNull
         is Boolean -> JsonPrimitive(value)
+        // The RN bridge hands every JS number over as a Double. Serialize whole numbers as
+        // integers so e.g. a customPayload `{count: 5}` reaches the backend as `5`, not `5.0`.
+        is Double -> numberToJson(value)
+        is Float -> numberToJson(value.toDouble())
         is Number -> JsonPrimitive(value)
         is String -> JsonPrimitive(value)
         is Map<*, *> -> JsonObject(value.entries.associate { (k, v) -> k.toString() to anyToJson(v) })
         is List<*> -> JsonArray(value.map { anyToJson(it) })
         else -> JsonPrimitive(value.toString())
     }
+
+    /** Largest magnitude below which every integer is exactly representable as a Double (2^53). */
+    private const val MAX_SAFE_INTEGER = 9_007_199_254_740_992.0
+
+    private fun numberToJson(value: Double): JsonPrimitive =
+        if (value.isFinite() && value == Math.rint(value) && Math.abs(value) <= MAX_SAFE_INTEGER) {
+            JsonPrimitive(value.toLong())
+        } else {
+            JsonPrimitive(value)
+        }
 }

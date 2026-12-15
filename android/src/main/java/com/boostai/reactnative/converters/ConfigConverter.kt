@@ -114,34 +114,34 @@ object ConfigConverter {
 
     private fun messagesToMap(messages: Messages): WritableMap {
         val map = Arguments.createMap()
-        messages.back?.let { map.putString("back", it) }
-        messages.closeWindow?.let { map.putString("closeWindow", it) }
-        messages.composeCharactersUsed?.let { map.putString("composeCharactersUsed", it) }
-        messages.composePlaceholder?.let { map.putString("composePlaceholder", it) }
-        messages.deleteConversation?.let { map.putString("deleteConversation", it) }
-        messages.downloadConversation?.let { map.putString("downloadConversation", it) }
-        messages.feedbackPlaceholder?.let { map.putString("feedbackPlaceholder", it) }
-        messages.feedbackPrompt?.let { map.putString("feedbackPrompt", it) }
-        messages.feedbackThumbsDown?.let { map.putString("feedbackThumbsDown", it) }
-        messages.feedbackThumbsUp?.let { map.putString("feedbackThumbsUp", it) }
-        messages.filterSelect?.let { map.putString("filterSelect", it) }
-        messages.headerText?.let { map.putString("headerText", it) }
-        messages.loggedIn?.let { map.putString("loggedIn", it) }
-        messages.messageThumbsDown?.let { map.putString("messageThumbsDown", it) }
-        messages.messageThumbsUp?.let { map.putString("messageThumbsUp", it) }
-        messages.minimizeWindow?.let { map.putString("minimizeWindow", it) }
-        messages.openMenu?.let { map.putString("openMenu", it) }
-        messages.opensInNewTab?.let { map.putString("opensInNewTab", it) }
-        messages.privacyPolicy?.let { map.putString("privacyPolicy", it) }
-        messages.submitFeedback?.let { map.putString("submitFeedback", it) }
-        messages.submitMessage?.let { map.putString("submitMessage", it) }
-        messages.textTooLong?.let { map.putString("textTooLong", it) }
-        messages.uploadFile?.let { map.putString("uploadFile", it) }
-        messages.uploadFileError?.let { map.putString("uploadFileError", it) }
-        messages.uploadFileProgress?.let { map.putString("uploadFileProgress", it) }
-        messages.uploadFileSuccess?.let { map.putString("uploadFileSuccess", it) }
-        messages.chatServiceUnavailable?.let { map.putString("chatServiceUnavailable", it) }
-        messages.retry?.let { map.putString("retry", it) }
+        map.putString("back", messages.back)
+        map.putString("closeWindow", messages.closeWindow)
+        map.putString("composeCharactersUsed", messages.composeCharactersUsed)
+        map.putString("composePlaceholder", messages.composePlaceholder)
+        map.putString("deleteConversation", messages.deleteConversation)
+        map.putString("downloadConversation", messages.downloadConversation)
+        map.putString("feedbackPlaceholder", messages.feedbackPlaceholder)
+        map.putString("feedbackPrompt", messages.feedbackPrompt)
+        map.putString("feedbackThumbsDown", messages.feedbackThumbsDown)
+        map.putString("feedbackThumbsUp", messages.feedbackThumbsUp)
+        map.putString("filterSelect", messages.filterSelect)
+        map.putString("headerText", messages.headerText)
+        map.putString("loggedIn", messages.loggedIn)
+        map.putString("messageThumbsDown", messages.messageThumbsDown)
+        map.putString("messageThumbsUp", messages.messageThumbsUp)
+        map.putString("minimizeWindow", messages.minimizeWindow)
+        map.putString("openMenu", messages.openMenu)
+        map.putString("opensInNewTab", messages.opensInNewTab)
+        map.putString("privacyPolicy", messages.privacyPolicy)
+        map.putString("submitFeedback", messages.submitFeedback)
+        map.putString("submitMessage", messages.submitMessage)
+        map.putString("textTooLong", messages.textTooLong)
+        map.putString("uploadFile", messages.uploadFile)
+        map.putString("uploadFileError", messages.uploadFileError)
+        map.putString("uploadFileProgress", messages.uploadFileProgress)
+        map.putString("uploadFileSuccess", messages.uploadFileSuccess)
+        map.putString("chatServiceUnavailable", messages.chatServiceUnavailable)
+        map.putString("retry", messages.retry)
         map.putString("generatedByAiDisclaimer", messages.generatedByAiDisclaimer)
         return map
     }
@@ -214,8 +214,8 @@ object ConfigConverter {
 
     private fun toFilter(map: ReadableMap): Filter {
         return Filter(
-            id = map.getInt("id"),
-            title = map.getString("title") ?: "",
+            id = map.getIntOrNull("id") ?: throw IllegalArgumentException("Filter option is missing 'id'"),
+            title = map.getStringOrNull("title") ?: "",
             values = map.getArrayOrNull("values")?.toArrayList()?.mapNotNull { it as? String } ?: emptyList()
         )
     }
@@ -491,19 +491,23 @@ object ConfigConverter {
         }
     }
 
-    // Helper extensions for ReadableMap
+    // Helper extensions for ReadableMap. An explicit JS `null` is treated like a missing key —
+    // ReadableMap.getInt/getBoolean throw on null, which used to make setCustomConfig reject
+    // (and openChatModal silently not open) for configs with `field: null`.
+    private fun ReadableMap.has(key: String): Boolean = hasKey(key) && !isNull(key)
+
     private fun ReadableMap.getStringOrNull(key: String): String? =
-        if (hasKey(key)) getString(key) else null
+        if (has(key)) getString(key) else null
 
     private fun ReadableMap.getIntOrNull(key: String): Int? =
-        if (hasKey(key)) getInt(key) else null
+        if (has(key)) getDouble(key).toInt() else null
 
     private fun ReadableMap.getBooleanOrNull(key: String): Boolean? =
-        if (hasKey(key)) getBoolean(key) else null
+        if (has(key)) getBoolean(key) else null
 
     private fun ReadableMap.getMapOrNull(key: String): ReadableMap? =
-        if (hasKey(key)) getMap(key) else null
+        if (has(key)) getMap(key) else null
 
     private fun ReadableMap.getArrayOrNull(key: String): com.facebook.react.bridge.ReadableArray? =
-        if (hasKey(key)) getArray(key) else null
+        if (has(key)) getArray(key) else null
 }

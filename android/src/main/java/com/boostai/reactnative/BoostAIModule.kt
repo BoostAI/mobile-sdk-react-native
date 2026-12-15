@@ -5,7 +5,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
-import androidx.annotation.FontRes
+import android.util.Log
 import com.boostai.reactnative.converters.ConfigConverter
 import com.boostai.reactnative.converters.JsonConverter
 import com.boostai.reactnative.converters.MessageConverter
@@ -21,8 +21,11 @@ import no.boostai.sdk.ChatBackend.Objects.CommandStart
 import no.boostai.sdk.ChatBackend.Objects.FeedbackValue
 import no.boostai.sdk.ChatBackend.Objects.FileUpload
 import no.boostai.sdk.ChatBackend.Objects.File as BoostFile
+import no.boostai.sdk.ChatBackend.Objects.Response.SDKSerializationException
 import no.boostai.sdk.UI.ChatViewActivity
 import no.boostai.sdk.UI.Events.BoostUIEvents
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * React Native TurboModule for Boost.ai SDK
@@ -33,34 +36,46 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     NativeBoostAISpec(reactContext),
     ChatBackend.MessageObserver,
     ChatBackend.ConfigObserver,
-    ChatBackend.EventObserver {
+    ChatBackend.EventObserver,
+    BoostUIEvents.Observer {
 
     private val eventEmitter = EventEmitter(reactContext)
+
+    /** Whether ChatBackend.filterValues holds values set explicitly from JS (see [applyFilterValuesFromJs]). */
+    private var filterValuesSetByJs = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
     companion object {
         const val NAME = "BoostAI"
-        // Watchdog for file uploads — the SDK can fail to invoke the upload listener on transport errors.
-        private const val FILE_UPLOAD_TIMEOUT_MS = 120_000L
+        private const val TAG = "BoostAIModule"
     }
 
     override fun getName(): String = NAME
 
     init {
-        android.util.Log.d("BoostAIModule", "BoostAIModule initialized - TurboModule NAME: $NAME")
-        // Register observers
+        // Registered once, for the module's lifetime. UI events in particular are forwarded from
+        // here rather than per ChatView, so they also arrive for openChatModal / BoostAIAvatarView
+        // users, and unmounting one ChatView cannot unregister them for everybody.
         ChatBackend.addMessageObserver(this)
         ChatBackend.addConfigObserver(this)
         ChatBackend.addEventObserver(this)
+        BoostUIEvents.addObserver(this)
     }
 
-    override fun onCatalystInstanceDestroy() {
-        super.onCatalystInstanceDestroy()
-        // Clean up observers
+    override fun invalidate() {
+        super.invalidate()
         ChatBackend.removeMessageObserver(this)
         ChatBackend.removeConfigObserver(this)
         ChatBackend.removeEventObserver(this)
+        BoostUIEvents.removeObserver(this)
     }
+
+    // ==================== Event emitter (NativeEventEmitter contract) ====================
+
+    // Events are always emitted through RCTDeviceEventEmitter; nothing to track per listener.
+    override fun addListener(eventName: String) {}
+
+    override fun removeListeners(count: Double) {}
 
     // ==================== Observer Implementations ====================
 
@@ -85,9 +100,19 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
 
     override fun onFailure(backend: ChatBackend, error: Exception) {
         val params = Arguments.createMap()
-        params.putString("error", error.message ?: "Unknown error")
-        error.cause?.message?.let { params.putString("code", it) }
+        params.putString("error", errorMessage(error))
+        // The observer is not told which command failed: one code for all SDK-reported errors
+        params.putString("code", "BACKEND_ERROR")
+        (error as? SDKSerializationException)?.let { params.putString("body", it.body) }
         eventEmitter.sendEvent(EventEmitter.EVENT_ERROR, params)
+    }
+
+    override fun onUIEventReceived(event: BoostUIEvents.Event, detail: Any?) {
+        val params = Arguments.createMap()
+        // Enum constants are already the camelCase names of the TS `BoostAIEvent` union
+        params.putString("event", event.name)
+        if (detail != null) MessageConverter.putAny(params, "detail", detail)
+        eventEmitter.sendEvent(EventEmitter.EVENT_UI_EVENT, params)
     }
 
     // ==================== Initialization & Configuration ====================
@@ -95,18 +120,34 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     override fun initialize(domain: String, promise: Promise) {
         runOnMainThread {
             try {
-                ChatBackend.domain = domain
+                if (ChatBackend.domain != domain) {
+                    val switchingDomain = ChatBackend.domain.isNotEmpty()
+                    ChatBackend.domain = domain
+                    if (switchingDomain) {
+                        // ChatBackend.onReady returns the cached config if there is one, and the
+                        // conversation belongs to the previous bot: drop both (same as iOS). The
+                        // reset also clears the user token, so the previous bot's auth token is
+                        // never sent to the new domain; call setUserToken again if needed.
+                        ChatBackend.config = null
+                        ChatBackend.resetConversationState()
+                        ChatBackend.vanId = null
+                    }
+                }
                 ChatBackend.onReady(object : ChatBackend.ConfigReadyListener {
                     override fun onReady(config: ChatConfig) {
-                        promise.resolve(ConfigConverter.toWritableMap(config))
+                        if (ChatBackend.domain != domain) {
+                            promise.reject("INIT_ERROR", "initialize('$domain') was superseded by initialize('${ChatBackend.domain}')")
+                        } else {
+                            promise.resolve(ConfigConverter.toWritableMap(config))
+                        }
                     }
 
                     override fun onFailure(exception: Exception) {
-                        promise.reject("INIT_ERROR", exception.message, exception)
+                        rejectWithException(promise, "INIT_ERROR", exception)
                     }
                 })
             } catch (e: Exception) {
-                promise.reject("INIT_ERROR", e.message, e)
+                rejectWithException(promise, "INIT_ERROR", e)
             }
         }
     }
@@ -115,10 +156,19 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
         runOnMainThread {
             try {
                 val config = ConfigConverter.toKotlinConfig(configMap)
+                val previousConfigFilterValues = configFilterValues()
                 ChatBackend.customConfig = config
+                // The SDK only reads config filter values while ChatBackend.filterValues is null,
+                // so a changed config (e.g. switching market) would otherwise never apply. Only
+                // apply a change, so an unchanged config keeps a filter the user picked in the
+                // chat panel. Explicit JS values still win. Same rule as the iOS wrapper.
+                val newConfigFilterValues = configFilterValues()
+                if (!filterValuesSetByJs && newConfigFilterValues != previousConfigFilterValues) {
+                    ChatBackend.filterValues = newConfigFilterValues
+                }
                 promise.resolve(null)
             } catch (e: Exception) {
-                promise.reject("CONFIG_ERROR", e.message, e)
+                rejectWithException(promise, "CONFIG_ERROR", e)
             }
         }
     }
@@ -129,7 +179,7 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
                 val config = ChatBackend.config
                 promise.resolve(ConfigConverter.toWritableMap(config))
             } catch (e: Exception) {
-                promise.reject("CONFIG_ERROR", e.message, e)
+                rejectWithException(promise, "CONFIG_ERROR", e)
             }
         }
     }
@@ -176,9 +226,23 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
 
     override fun setFilterValues(values: ReadableArray?) {
         runOnMainThread {
-            ChatBackend.filterValues = values?.toArrayList()?.mapNotNull { it as? String }
+            applyFilterValuesFromJs(values?.toArrayList()?.mapNotNull { it as? String })
         }
     }
+
+    /**
+     * Filter-value precedence (same as the iOS wrapper): values set from JS (`setFilterValues`,
+     * `start({filterValues})`) win; `null` falls back to the custom config's
+     * `chatPanel.header.filters.filterValues` (or none), which later `setCustomConfig` calls keep
+     * up to date until JS sets explicit values again.
+     */
+    private fun applyFilterValuesFromJs(values: List<String>?) {
+        filterValuesSetByJs = values != null
+        ChatBackend.filterValues = values ?: configFilterValues()
+    }
+
+    private fun configFilterValues(): List<String>? =
+        ChatBackend.customConfig?.chatPanel?.header?.filters?.filterValues
 
     override fun setReference(reference: String) {
         runOnMainThread { ChatBackend.reference = reference }
@@ -225,9 +289,9 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     override fun loginEvent(userToken: String, promise: Promise) {
         runOnMainThread {
             try {
-                ChatBackend.loginEvent(userToken, createMessageResponseListener(promise))
+                ChatBackend.loginEvent(userToken, createMessageResponseListener(promise, "LOGIN_EVENT_ERROR"))
             } catch (e: Exception) {
-                promise.reject("LOGIN_EVENT_ERROR", e.message, e)
+                rejectWithException(promise, "LOGIN_EVENT_ERROR", e)
             }
         }
     }
@@ -237,9 +301,9 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     override fun start(optionsMap: ReadableMap?, promise: Promise) {
         runOnMainThread {
             try {
-                ChatBackend.start(buildCommandStart(optionsMap), createMessageResponseListener(promise))
+                ChatBackend.start(buildCommandStart(optionsMap), createMessageResponseListener(promise, "START_ERROR"))
             } catch (e: Exception) {
-                promise.reject("START_ERROR", e.message, e)
+                rejectWithException(promise, "START_ERROR", e)
             }
         }
     }
@@ -247,9 +311,9 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     override fun stop(promise: Promise) {
         runOnMainThread {
             try {
-                ChatBackend.stop(listener = createMessageResponseListener(promise))
+                ChatBackend.stop(listener = createMessageResponseListener(promise, "STOP_ERROR"))
             } catch (e: Exception) {
-                promise.reject("STOP_ERROR", e.message, e)
+                rejectWithException(promise, "STOP_ERROR", e)
             }
         }
     }
@@ -257,9 +321,9 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     override fun resume(optionsMap: ReadableMap?, promise: Promise) {
         runOnMainThread {
             try {
-                ChatBackend.resume(buildCommandResume(optionsMap), createMessageResponseListener(promise))
+                ChatBackend.resume(buildCommandResume(optionsMap), createMessageResponseListener(promise, "RESUME_ERROR"))
             } catch (e: Exception) {
-                promise.reject("RESUME_ERROR", e.message, e)
+                rejectWithException(promise, "RESUME_ERROR", e)
             }
         }
     }
@@ -267,9 +331,9 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     override fun delete(promise: Promise) {
         runOnMainThread {
             try {
-                ChatBackend.delete(listener = createMessageResponseListener(promise))
+                ChatBackend.delete(listener = createMessageResponseListener(promise, "DELETE_ERROR"))
             } catch (e: Exception) {
-                promise.reject("DELETE_ERROR", e.message, e)
+                rejectWithException(promise, "DELETE_ERROR", e)
             }
         }
     }
@@ -286,9 +350,9 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     override fun sendMessage(text: String, promise: Promise) {
         runOnMainThread {
             try {
-                ChatBackend.message(text, createMessageResponseListener(promise))
+                ChatBackend.message(text, createMessageResponseListener(promise, "SEND_ERROR"))
             } catch (e: Exception) {
-                promise.reject("SEND_ERROR", e.message, e)
+                rejectWithException(promise, "SEND_ERROR", e)
             }
         }
     }
@@ -296,9 +360,9 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     override fun actionButton(id: String, promise: Promise) {
         runOnMainThread {
             try {
-                ChatBackend.actionButton(id, createMessageResponseListener(promise))
+                ChatBackend.actionButton(id, createMessageResponseListener(promise, "ACTION_ERROR"))
             } catch (e: Exception) {
-                promise.reject("ACTION_ERROR", e.message, e)
+                rejectWithException(promise, "ACTION_ERROR", e)
             }
         }
     }
@@ -306,10 +370,17 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     override fun urlButton(id: String, promise: Promise) {
         runOnMainThread {
             try {
-                ChatBackend.urlButton(id, createMessageResponseListener(promise))
-                promise.resolve(null)
+                ChatBackend.urlButton(id, object : ChatBackend.APIMessageResponseListener {
+                    override fun onResponse(apiMessage: APIMessage) {
+                        promise.resolve(null)
+                    }
+
+                    override fun onFailure(exception: Exception) {
+                        rejectWithException(promise, "URL_ERROR", exception)
+                    }
+                })
             } catch (e: Exception) {
-                promise.reject("URL_ERROR", e.message, e)
+                rejectWithException(promise, "URL_ERROR", e)
             }
         }
     }
@@ -317,9 +388,9 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     override fun triggerAction(id: String, promise: Promise) {
         runOnMainThread {
             try {
-                ChatBackend.triggerAction(id, createMessageResponseListener(promise))
+                ChatBackend.triggerAction(id, createMessageResponseListener(promise, "TRIGGER_ERROR"))
             } catch (e: Exception) {
-                promise.reject("TRIGGER_ERROR", e.message, e)
+                rejectWithException(promise, "TRIGGER_ERROR", e)
             }
         }
     }
@@ -327,9 +398,9 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     override fun sendSmartReply(value: String, promise: Promise) {
         runOnMainThread {
             try {
-                ChatBackend.smartReply(value, createMessageResponseListener(promise))
+                ChatBackend.smartReply(value, createMessageResponseListener(promise, "SMART_REPLY_ERROR"))
             } catch (e: Exception) {
-                promise.reject("SMART_REPLY_ERROR", e.message, e)
+                rejectWithException(promise, "SMART_REPLY_ERROR", e)
             }
         }
     }
@@ -337,9 +408,9 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     override fun sendHumanChatMessage(value: String, promise: Promise) {
         runOnMainThread {
             try {
-                ChatBackend.humanChatPost(value, createMessageResponseListener(promise))
+                ChatBackend.humanChatPost(value, createMessageResponseListener(promise, "HUMAN_CHAT_ERROR"))
             } catch (e: Exception) {
-                promise.reject("HUMAN_CHAT_ERROR", e.message, e)
+                rejectWithException(promise, "HUMAN_CHAT_ERROR", e)
             }
         }
     }
@@ -353,7 +424,7 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
                 result.putInt("maxLength", typing.maxLength)
                 promise.resolve(result)
             } catch (e: Exception) {
-                promise.reject("TYPING_ERROR", e.message, e)
+                rejectWithException(promise, "TYPING_ERROR", e)
             }
         }
     }
@@ -363,15 +434,20 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     override fun sendFeedback(id: String, value: Double, promise: Promise) {
         runOnMainThread {
             try {
-                val feedbackValue = when (value.toInt()) {
-                    1 -> FeedbackValue.POSITIVE
-                    -1 -> FeedbackValue.NEGATIVE
-                    0 -> FeedbackValue.REMOVE_POSITIVE
-                    else -> FeedbackValue.REMOVE_NEGATIVE
+                val feedbackValue = when (value) {
+                    1.0 -> FeedbackValue.POSITIVE
+                    -1.0 -> FeedbackValue.NEGATIVE
+                    0.0 -> FeedbackValue.REMOVE_POSITIVE
+                    -2.0 -> FeedbackValue.REMOVE_NEGATIVE
+                    else -> {
+                        val shown = if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
+                        promise.reject("FEEDBACK_ERROR", "Invalid feedback value: $shown (expected 1, -1, 0 or -2)")
+                        return@runOnMainThread
+                    }
                 }
-                ChatBackend.feedback(id, feedbackValue, createMessageResponseListener(promise))
+                ChatBackend.feedback(id, feedbackValue, createMessageResponseListener(promise, "FEEDBACK_ERROR"))
             } catch (e: Exception) {
-                promise.reject("FEEDBACK_ERROR", e.message, e)
+                rejectWithException(promise, "FEEDBACK_ERROR", e)
             }
         }
     }
@@ -379,9 +455,9 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     override fun sendConversationFeedback(rating: Double, text: String?, promise: Promise) {
         runOnMainThread {
             try {
-                ChatBackend.conversationFeedback(rating.toInt(), text, createMessageResponseListener(promise))
+                ChatBackend.conversationFeedback(rating.toInt(), text, createMessageResponseListener(promise, "CONVERSATION_FEEDBACK_ERROR"))
             } catch (e: Exception) {
-                promise.reject("CONVERSATION_FEEDBACK_ERROR", e.message, e)
+                rejectWithException(promise, "CONVERSATION_FEEDBACK_ERROR", e)
             }
         }
     }
@@ -391,9 +467,9 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     override fun poll(promise: Promise) {
         runOnMainThread {
             try {
-                ChatBackend.poll(listener = createMessageResponseListener(promise))
+                ChatBackend.poll(listener = createMessageResponseListener(promise, "POLL_ERROR"))
             } catch (e: Exception) {
-                promise.reject("POLL_ERROR", e.message, e)
+                rejectWithException(promise, "POLL_ERROR", e)
             }
         }
     }
@@ -401,9 +477,9 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     override fun pollStop(promise: Promise) {
         runOnMainThread {
             try {
-                ChatBackend.pollStop(listener = createMessageResponseListener(promise))
+                ChatBackend.pollStop(listener = createMessageResponseListener(promise, "POLL_STOP_ERROR"))
             } catch (e: Exception) {
-                promise.reject("POLL_STOP_ERROR", e.message, e)
+                rejectWithException(promise, "POLL_STOP_ERROR", e)
             }
         }
     }
@@ -454,40 +530,36 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
                 Triple(uri, name, type)
             }
         } catch (e: Exception) {
-            promise.reject("FILE_ERROR", e.message, e)
+            rejectWithException(promise, "FILE_ERROR", e)
             return
         }
 
-        // Settle the promise at most once, with a watchdog. The SDK's uploadFilesToAPI only invokes
-        // the listener on an HTTP error response — on a transport-level IOException it calls
-        // publishResponse(null, e) instead, so neither listener callback fires. Without the watchdog
-        // the JS promise would hang forever and the cached temp files would leak.
+        // On SDK >= 1.3 every outcome reaches a listener: uploadFilesToAPI reports transport
+        // errors, HTTP errors and undecodable responses to its listener, and sendFiles goes
+        // through ChatBackend.send, whose listener always fires. OkHttp's 60 s call timeout bounds
+        // both requests, so no watchdog is needed. Note that the SDK *also* publishes upload
+        // failures to its message observers (as it does for the native chat UI), so a failed
+        // upload produces a `BoostAI:onError` event in addition to the rejection.
+        //
+        // The guard still makes settling idempotent: after a settle nothing else runs — in
+        // particular no FILES message is posted for an upload whose promise already failed.
         val tempFiles = java.util.concurrent.CopyOnWriteArrayList<java.io.File>()
-        val settled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val settled = AtomicBoolean(false)
         fun cleanup() = tempFiles.forEach { runCatching { it.delete() } }
-        val timeoutRunnable = Runnable {
-            if (settled.compareAndSet(false, true)) {
-                cleanup()
-                promise.reject("FILE_UPLOAD_TIMEOUT", "File upload timed out")
-            }
-        }
         fun resolveOnce(value: Any?) {
-            mainHandler.removeCallbacks(timeoutRunnable)
             if (settled.compareAndSet(false, true)) { cleanup(); promise.resolve(value) }
         }
-        fun rejectOnce(code: String, msg: String?, e: Throwable?) {
-            mainHandler.removeCallbacks(timeoutRunnable)
-            if (settled.compareAndSet(false, true)) { cleanup(); promise.reject(code, msg, e) }
+        fun rejectOnce(code: String, e: Exception) {
+            if (settled.compareAndSet(false, true)) { cleanup(); rejectWithException(promise, code, e) }
         }
-        mainHandler.postDelayed(timeoutRunnable, FILE_UPLOAD_TIMEOUT_MS)
 
         Thread {
             try {
-                val uploads = raw.map { (uriStr, providedName, providedType) ->
+                val uploads = raw.mapIndexed { index, (uriStr, providedName, providedType) ->
                     val uri = Uri.parse(uriStr)
                     val name = resolveFileName(uri, providedName)
                     val mimeType = resolveMimeType(uri, providedType, name)
-                    val temp = copyUriToCache(uri, name)
+                    val temp = copyUriToCache(uri, index)
                     tempFiles.add(temp)
                     FileUpload(temp, name, mimeType)
                 }
@@ -495,29 +567,34 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
                 ChatBackend.uploadFilesToAPI(uploads, fileExpirationSeconds, object : ChatBackend.APIFileUploadResponseListener {
                     override fun onResponse(files: List<BoostFile>) {
                         runOnMainThread {
+                            if (settled.get()) return@runOnMainThread
                             ChatBackend.sendFiles(files, message, object : ChatBackend.APIMessageResponseListener {
                                 override fun onResponse(apiMessage: APIMessage) {
                                     resolveOnce(MessageConverter.toWritableMap(apiMessage))
                                 }
 
                                 override fun onFailure(exception: Exception) {
-                                    rejectOnce("FILE_SEND_ERROR", exception.message, exception)
+                                    rejectOnce("FILE_SEND_ERROR", exception)
                                 }
                             })
                         }
                     }
 
                     override fun onFailure(exception: Exception) {
-                        rejectOnce("FILE_UPLOAD_ERROR", exception.message, exception)
+                        rejectOnce("FILE_UPLOAD_ERROR", exception)
                     }
                 })
             } catch (e: Exception) {
-                rejectOnce("FILE_ERROR", e.message, e)
+                rejectOnce("FILE_ERROR", e)
             }
         }.start()
     }
 
-    private fun resolveFileName(uri: Uri, provided: String?): String {
+    /** Display name sent to the upload service; path separators are replaced. */
+    private fun resolveFileName(uri: Uri, provided: String?): String =
+        rawFileName(uri, provided).replace('/', '_').replace('\\', '_')
+
+    private fun rawFileName(uri: Uri, provided: String?): String {
         if (!provided.isNullOrBlank()) return provided
         if (uri.scheme == "content") {
             reactApplicationContext.contentResolver
@@ -529,7 +606,8 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
                     }
                 }
         }
-        return uri.lastPathSegment ?: "file"
+        // lastPathSegment is already decoded, so it can contain '/' (e.g. an encoded document id)
+        return uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "file"
     }
 
     private fun resolveMimeType(uri: Uri, provided: String?, name: String): String {
@@ -546,11 +624,17 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
         }
     }
 
-    private fun copyUriToCache(uri: Uri, filename: String): java.io.File {
+    /**
+     * Copy [uri] to a private temp file. The name is generated (index + UUID) rather than derived
+     * from the display name: names are user-controlled and may contain path separators, and two
+     * files with the same name in one call must not overwrite each other. The display name is
+     * sent to the upload service separately (see [FileUpload]).
+     */
+    private fun copyUriToCache(uri: Uri, index: Int): java.io.File {
         val resolver = reactApplicationContext.contentResolver
         val input = resolver.openInputStream(uri)
             ?: throw java.io.IOException("Cannot open file: $uri")
-        val outFile = java.io.File(reactApplicationContext.cacheDir, "upload_${System.currentTimeMillis()}_$filename")
+        val outFile = java.io.File(reactApplicationContext.cacheDir, "boostai_upload_${index}_${UUID.randomUUID()}")
         input.use { inp -> java.io.FileOutputStream(outFile).use { out -> inp.copyTo(out) } }
         return outFile
     }
@@ -560,9 +644,9 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     override fun downloadConversation(userToken: String?, promise: Promise) {
         runOnMainThread {
             try {
-                ChatBackend.download(userToken, createMessageResponseListener(promise))
+                ChatBackend.download(userToken, createMessageResponseListener(promise, "DOWNLOAD_ERROR"))
             } catch (e: Exception) {
-                promise.reject("DOWNLOAD_ERROR", e.message, e)
+                rejectWithException(promise, "DOWNLOAD_ERROR", e)
             }
         }
     }
@@ -575,7 +659,7 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
                 val messages = ChatBackend.messages
                 promise.resolve(MessageConverter.toWritableArray(messages))
             } catch (e: Exception) {
-                promise.reject("MESSAGES_ERROR", e.message, e)
+                rejectWithException(promise, "MESSAGES_ERROR", e)
             }
         }
     }
@@ -584,24 +668,33 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
 
     override fun openChatModal(customConfig: ReadableMap?) {
         runOnMainThread {
-            val activity = reactApplicationContext.currentActivity ?: return@runOnMainThread
-
-            try {
-                val intent = Intent(activity, ChatViewActivity::class.java).apply {
-                    putExtra(ChatViewActivity.IS_DIALOG, true)
-                    customConfig?.let {
-                        val config = ConfigConverter.toKotlinConfig(it)
-                        putExtra(ChatViewActivity.CUSTOM_CONFIG, config)
-                    }
-                }
-
-                activity.startActivity(intent)
-
-                // Emit UI event
-                BoostUIEvents.notifyObservers(BoostUIEvents.Event.chatPanelOpened, null)
-            } catch (e: Exception) {
-                e.printStackTrace()
+            val activity = reactApplicationContext.currentActivity
+            if (activity == null) {
+                Log.w(TAG, "openChatModal: no current activity, chat not opened")
+                return@runOnMainThread
             }
+
+            val config = try {
+                customConfig?.let { ConfigConverter.toKotlinConfig(it) }
+            } catch (e: Exception) {
+                // openChatModal returns nothing to JS: report the bad config through onError, then
+                // open with the global config instead (same as the iOS wrapper)
+                Log.e(TAG, "openChatModal: invalid customConfig, opening with the global config", e)
+                val params = Arguments.createMap()
+                params.putString("error", "openChatModal: invalid customConfig: ${errorMessage(e)}")
+                params.putString("code", "CONFIG_ERROR")
+                eventEmitter.sendEvent(EventEmitter.EVENT_ERROR, params)
+                null
+            }
+
+            val intent = Intent(activity, ChatViewActivity::class.java).apply {
+                putExtra(ChatViewActivity.IS_DIALOG, true)
+                // Without an explicit config the activity uses the live global custom config
+                config?.let { putExtra(ChatViewActivity.CUSTOM_CONFIG, it) }
+            }
+            activity.startActivity(intent)
+            // Same as the SDK's AgentAvatarFragment does when it opens the chat
+            BoostUIEvents.notifyObservers(BoostUIEvents.Event.chatPanelOpened, null)
         }
     }
 
@@ -615,35 +708,65 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
         }
     }
 
-    private fun createMessageResponseListener(promise: Promise): ChatBackend.APIMessageResponseListener {
+    /** Resolves with the converted message, or rejects with the calling method's [code]. */
+    private fun createMessageResponseListener(promise: Promise, code: String): ChatBackend.APIMessageResponseListener {
         return object : ChatBackend.APIMessageResponseListener {
             override fun onResponse(apiMessage: APIMessage) {
                 promise.resolve(MessageConverter.toWritableMap(apiMessage))
             }
 
             override fun onFailure(exception: Exception) {
-                // Some SDK failures (e.g. poll outside human chat) carry no message; fall back to
-                // the exception type so the JS rejection is never empty.
-                val message = exception.message?.takeIf { it.isNotBlank() }
-                    ?: exception.javaClass.simpleName
-                promise.reject("API_ERROR", message, exception)
+                rejectWithException(promise, code, exception)
             }
         }
     }
 
+    /** Never empty: some SDK failures carry no message, fall back to the exception type. */
+    private fun errorMessage(e: Throwable): String =
+        e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+
     /**
-     * Build a [CommandStart] from the JS `start(options)` object. Returns null when no options are
-     * given (preserving the default welcome-message behaviour). `filterValues` is a ChatBackend
-     * property rather than a START field, so it is applied directly.
+     * Reject with a non-empty message. For an [SDKSerializationException] (a server response the
+     * SDK could not use) the raw response is passed as `userInfo.body`.
+     */
+    private fun rejectWithException(promise: Promise, code: String, e: Throwable) {
+        val userInfo = (e as? SDKSerializationException)?.let {
+            Arguments.createMap().apply { putString("body", it.body) }
+        }
+        if (userInfo != null) {
+            promise.reject(code, errorMessage(e), e, userInfo)
+        } else {
+            promise.reject(code, errorMessage(e), e)
+        }
+    }
+
+    /**
+     * Build the [CommandStart] for the JS `start(options)` call.
+     *
+     * The native SDK applies the custom config only in its chat panel, never to a headless
+     * `ChatBackend.start()`. Like the panel (and the iOS wrapper), this applies it here:
+     * - `chatPanel.settings.startLanguage` is the START language when `options.language` is unset;
+     * - filter values follow [applyFilterValuesFromJs]: `options.filterValues` counts as an
+     *   explicit JS value, otherwise the custom config's values apply unless JS set explicit ones.
+     *
+     * `filterValues` is a ChatBackend property rather than a START field, so it is applied
+     * directly. Returns null (SDK defaults) when there is nothing to put in the command.
      */
     private fun buildCommandStart(opt: ReadableMap?): CommandStart? {
-        if (opt == null) return null
-        if (opt.hasKey("filterValues")) {
-            ChatBackend.filterValues = opt.getArray("filterValues")?.toArrayList()?.mapNotNull { it as? String }
+        val customPanel = ChatBackend.customConfig?.chatPanel
+        if (opt != null && opt.hasKey("filterValues")) {
+            applyFilterValuesFromJs(opt.getArrayOrNull("filterValues")?.toArrayList()?.mapNotNull { it as? String })
+        } else if (!filterValuesSetByJs && ChatBackend.filterValues == null) {
+            ChatBackend.filterValues = configFilterValues()
+        }
+        val language = opt?.getStringOrNull("language") ?: customPanel?.settings?.startLanguage
+
+        if (opt == null) {
+            return language?.let { CommandStart(language = it) }
         }
         return CommandStart(
             userToken = opt.getStringOrNull("userToken"),
-            language = opt.getStringOrNull("language"),
+            language = language,
             contextIntentId = opt.getIntOrNull("contextIntentId"),
             triggerAction = opt.getIntOrNull("triggerAction"),
             authTriggerAction = opt.getIntOrNull("authTriggerAction"),
@@ -656,23 +779,31 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
         )
     }
 
-    /** Build a [CommandResume] from the JS `resume(options)` object, or null when none given. */
+    /**
+     * Build a [CommandResume] from the JS `resume(options)` object. `language` falls back to the
+     * custom config's `startLanguage` (as the native chat panel does, and as the iOS wrapper does);
+     * the SDK fills in userToken / conversationId / customPayload / skill.
+     */
     private fun buildCommandResume(opt: ReadableMap?): CommandResume? {
-        if (opt == null) return null
+        val language = opt?.getStringOrNull("language")
+            ?: ChatBackend.customConfig?.chatPanel?.settings?.startLanguage
+        if (opt == null) return language?.let { CommandResume(language = it) }
         return CommandResume(
             conversationId = opt.getStringOrNull("conversationId"),
             userToken = opt.getStringOrNull("userToken"),
             customPayload = JsonConverter.readableMapToJson(opt.getMapOrNull("customPayload")),
             skill = opt.getStringOrNull("skill"),
-            language = opt.getStringOrNull("language")
-        )
+            language = language
+        ).apply {
+            opt.getBooleanOrNull("skipWelcomeMessage")?.let { skipWelcomeMessage = it }
+        }
     }
 
     private fun ReadableMap.getStringOrNull(key: String): String? =
         if (hasKey(key) && !isNull(key)) getString(key) else null
 
     private fun ReadableMap.getIntOrNull(key: String): Int? =
-        if (hasKey(key) && !isNull(key)) getInt(key) else null
+        if (hasKey(key) && !isNull(key)) getDouble(key).toInt() else null
 
     private fun ReadableMap.getBooleanOrNull(key: String): Boolean? =
         if (hasKey(key) && !isNull(key)) getBoolean(key) else null
