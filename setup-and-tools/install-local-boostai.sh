@@ -18,9 +18,13 @@ fi
 echo "🎯 Platform: $PLATFORM"
 
 # Paths
-EXAMPLE_ROOT="$(cd "$(dirname "$0")" && pwd)"
-LIBRARY_ROOT="$EXAMPLE_ROOT/../boostai-react-native"
-NODE_MODULES_TARGET="$EXAMPLE_ROOT/node_modules/boostai-react-native"
+# This script lives in <repo>/setup-and-tools. The library root IS the repo root
+# (package name @boostai/mobile-sdk-react-native), and the example app is nested
+# at <repo>/RNBoostAIExample.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+LIBRARY_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+EXAMPLE_ROOT="$LIBRARY_ROOT/RNBoostAIExample"
+NODE_MODULES_TARGET="$EXAMPLE_ROOT/node_modules/@boostai/mobile-sdk-react-native"
 
 # Remove existing installation (symlink or directory)
 echo "🗑️  Removing existing installation..."
@@ -62,7 +66,7 @@ cp -R "$LIBRARY_ROOT/lib" "$NODE_MODULES_TARGET/"
 if [[ "$PLATFORM" == "android" || "$PLATFORM" == "both" ]]; then
   echo "⚙️  Generating Android CodeGen artifacts..."
   cd "$EXAMPLE_ROOT/android"
-  ./gradlew :boostai-react-native:generateCodegenArtifactsFromSchema --quiet
+  ./gradlew :boostai_mobile-sdk-react-native:generateCodegenArtifactsFromSchema --quiet
   echo "✅ Android setup complete!"
 fi
 

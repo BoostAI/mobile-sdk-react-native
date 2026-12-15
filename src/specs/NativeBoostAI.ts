@@ -20,6 +20,25 @@ export interface Spec extends TurboModule {
   setCertificatePinningEnabled(enabled: boolean): void;
   registerFont(name: string, resourceId: number): void;
 
+  // ==================== Backend properties ====================
+
+  setCustomPayload(payload: UnsafeObject | null): void;
+  setFilterValues(values: string[]): void;
+  setReference(reference: string): void;
+  setVanId(vanId: number): void;
+  setSkill(skill: string | null): void;
+  setPollInterval(intervalMs: number): void;
+  setClean(clean: boolean): void;
+  setAllowDeleteConversation(allow: boolean): void;
+  setAllowAutomaticResetConversationState(allow: boolean): void;
+  setMaxInputChars(maxChars: number): void;
+  setPrivacyPolicyUrl(url: string): void;
+  setAcceptLanguageHeader(header: string | null): void;
+
+  // ==================== Secure chat ====================
+
+  loginEvent(userToken: string): Promise<UnsafeObject>;
+
   // ==================== Conversation Control ====================
 
   start(options: UnsafeObject | null): Promise<UnsafeObject>;

@@ -8,7 +8,10 @@ import type {HostComponent} from 'react-native';
 import codegenNativeComponent from 'react-native/Libraries/Utilities/codegenNativeComponent';
 
 export interface NativeProps extends ViewProps {
-  // No custom props - configuration is handled via TurboModule
+  /** Android drawable resource name for the avatar image */
+  avatarImageResource?: string;
+  // Custom styling is taken from the global config (BoostAI.setCustomConfig) — Fabric view props
+  // cannot carry an arbitrary config object.
 }
 
 export default codegenNativeComponent<NativeProps>('BoostAIAvatarView') as HostComponent<NativeProps>;

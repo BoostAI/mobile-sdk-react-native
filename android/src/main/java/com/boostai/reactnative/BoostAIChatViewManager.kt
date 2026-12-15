@@ -235,19 +235,19 @@ class BoostAIChatViewManager(
     }
 
     private fun showSettings() {
-        // Would require exposing method on ChatViewFragment
+        mainHandler.post { chatViewFragment?.showMenu() }
     }
 
     private fun hideSettings() {
-        // Would require exposing method on ChatViewFragment
+        mainHandler.post { chatViewFragment?.hideMenu() }
     }
 
     private fun showFeedback() {
-        // Would require exposing method on ChatViewFragment
+        mainHandler.post { chatViewFragment?.showFeedback() }
     }
 
     private fun hideFeedback() {
-        // Would require exposing method on ChatViewFragment
+        mainHandler.post { chatViewFragment?.hideFeedback() }
     }
 
     override fun onDropViewInstance(view: FrameLayout) {
@@ -268,7 +268,9 @@ class BoostAIChatViewManager(
                 is Int -> params.putInt("detail", it)
                 is Boolean -> params.putBoolean("detail", it)
                 is Double -> params.putDouble("detail", it)
-                // Add more type conversions as needed
+                // BoostUIEvents details are otherwise SDK value objects; surface them as a string
+                // rather than dropping them silently.
+                else -> params.putString("detail", it.toString())
             }
         }
 

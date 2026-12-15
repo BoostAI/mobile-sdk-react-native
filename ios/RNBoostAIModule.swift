@@ -25,6 +25,11 @@ class RNBoostAIModule: NSObject {
     private var bridge: RCTBridge?
     private var observationTokens: [ObservationToken] = []
 
+    /// Custom config set from JS via `setCustomConfig`. iOS applies custom config per-view
+    /// (ChatViewController / AgentAvatarView), so it is stored here and read by the view managers
+    /// and `openChatModal`.
+    static var sharedCustomConfig: ChatConfig?
+
     @objc
     func setBridge(_ bridge: RCTBridge) {
         self.bridge = bridge
@@ -62,6 +67,24 @@ class RNBoostAIModule: NSObject {
             self?.handleBackendEvent(type: type, detail: detail)
         }
         observationTokens.append(eventToken)
+
+        // UI Event Observer (chat panel / menu / feedback / link events)
+        let uiEventToken = BoostUIEvents.shared.addEventObserver(self) { [weak self] event, detail in
+            self?.handleUIEvent(event: event, detail: detail)
+        }
+        observationTokens.append(uiEventToken)
+    }
+
+    private func handleUIEvent(event: BoostUIEvents.Event, detail: Any?) {
+        guard let bridge = bridge else { return }
+        var body: [String: Any] = ["event": event.rawValue]
+        switch detail {
+        case let value as String: body["detail"] = value
+        case let value as NSNumber: body["detail"] = value
+        case .some(let value): body["detail"] = String(describing: value)
+        case .none: break
+        }
+        bridge.eventDispatcher().sendDeviceEvent(withName: "BoostAI:onUIEvent", body: body)
     }
 
     private func handleMessageReceived(message: APIMessage?, error: Error?) {
@@ -130,9 +153,14 @@ class RNBoostAIModule: NSObject {
                         resolve: @escaping RCTPromiseResolveBlock,
                         reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            // Set config directly on ChatBackend (simplified for now)
-            // Full implementation would convert dictionary to ChatConfig
-            resolve(NSNull())
+            do {
+                // ChatConfig is Decodable; the converter handles the camelCase→dot message-key mapping.
+                let config = try RNBoostAIConfigConverter.chatConfig(from: configDict)
+                RNBoostAIModule.sharedCustomConfig = config
+                resolve(NSNull())
+            } catch {
+                reject("CONFIG_ERROR", "Failed to parse custom config: \(error.localizedDescription)", error)
+            }
         }
     }
 
@@ -189,7 +217,91 @@ class RNBoostAIModule: NSObject {
 
     @objc
     func registerFont(_ name: String, resourceId: NSNumber) {
-        // Not applicable on iOS
+        // Not applicable on iOS — fonts are supplied through the chat config.
+    }
+
+    // MARK: - Backend properties
+
+    @objc
+    func setCustomPayload(_ payload: [String: Any]?) {
+        DispatchQueue.main.async {
+            ChatBackend.shared.customPayload = payload != nil ? AnyCodable(payload) : nil
+        }
+    }
+
+    @objc
+    func setFilterValues(_ values: [String]) {
+        DispatchQueue.main.async { ChatBackend.shared.filterValues = values }
+    }
+
+    @objc
+    func setReference(_ reference: String) {
+        DispatchQueue.main.async { ChatBackend.shared.reference = reference }
+    }
+
+    @objc
+    func setVanId(_ vanId: NSNumber) {
+        DispatchQueue.main.async { ChatBackend.shared.vanId = vanId.intValue }
+    }
+
+    @objc
+    func setSkill(_ skill: String?) {
+        DispatchQueue.main.async { ChatBackend.shared.skill = skill }
+    }
+
+    @objc
+    func setPollInterval(_ intervalMs: NSNumber) {
+        // JS passes milliseconds; iOS pollInterval is a TimeInterval (seconds).
+        DispatchQueue.main.async { ChatBackend.shared.pollInterval = intervalMs.doubleValue / 1000.0 }
+    }
+
+    @objc
+    func setClean(_ clean: Bool) {
+        DispatchQueue.main.async { ChatBackend.shared.clean = clean }
+    }
+
+    @objc
+    func setAllowDeleteConversation(_ allow: Bool) {
+        DispatchQueue.main.async { ChatBackend.shared.allowDeleteConversation = allow }
+    }
+
+    @objc
+    func setAllowAutomaticResetConversationState(_ allow: Bool) {
+        DispatchQueue.main.async { ChatBackend.shared.allowAutomaticResetConversationState = allow }
+    }
+
+    @objc
+    func setMaxInputChars(_ maxChars: NSNumber) {
+        DispatchQueue.main.async { ChatBackend.shared.maxInputChars = maxChars.intValue }
+    }
+
+    @objc
+    func setPrivacyPolicyUrl(_ url: String) {
+        DispatchQueue.main.async { ChatBackend.shared.privacyPolicyUrl = url }
+    }
+
+    @objc
+    func setAcceptLanguageHeader(_ header: String?) {
+        DispatchQueue.main.async { ChatBackend.shared.acceptLanguageHeader = header }
+    }
+
+    // MARK: - Secure chat
+
+    @objc
+    func loginEvent(_ userToken: String,
+                    resolve: @escaping RCTPromiseResolveBlock,
+                    reject: @escaping RCTPromiseRejectBlock) {
+        DispatchQueue.main.async {
+            ChatBackend.shared.loginEvent(userToken: userToken) { message, error in
+                if let error = error {
+                    reject("LOGIN_EVENT_ERROR", error.localizedDescription, error)
+                } else if let message = message {
+                    resolve(RNBoostAIMessageConverter.messageToDictionary(message))
+                } else {
+                    reject("LOGIN_EVENT_ERROR", "No response", nil)
+                }
+            }
+        }
     }
 
     // MARK: - Conversation Control
@@ -199,7 +311,7 @@ class RNBoostAIModule: NSObject {
               resolve: @escaping RCTPromiseResolveBlock,
               reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            ChatBackend.shared.start(message: nil) { message, error in
+            ChatBackend.shared.start(message: self.buildCommandStart(options)) { message, error in
                 if let error = error {
                     reject("START_ERROR", error.localizedDescription, error)
                 } else if let message = message {
@@ -267,9 +379,33 @@ class RNBoostAIModule: NSObject {
     @objc
     func resetConversation() {
         DispatchQueue.main.async {
-            ChatBackend.shared.conversationId = nil
-            ChatBackend.shared.messages.removeAll()
+            // Match the SDK's own reset (also clears userToken, reference, lastResponse).
+            ChatBackend.shared.resetConversationState()
         }
+    }
+
+    /// Build a `CommandStart` from the JS `start(options)` object, or nil when no options are given.
+    /// (Note: iOS `CommandResume` has no public initializer, so `resume` options are not supported.)
+    private func buildCommandStart(_ options: [String: Any]?) -> CommandStart? {
+        guard let opt = options, !opt.isEmpty else { return nil }
+        var customPayload: AnyCodable?
+        if let payload = opt["customPayload"] {
+            customPayload = AnyCodable(payload)
+        }
+        return CommandStart(
+            userToken: opt["userToken"] as? String,
+            language: opt["language"] as? String,
+            filterValues: opt["filterValues"] as? [String],
+            contextTopicIntentId: opt["contextIntentId"] as? Int,
+            triggerAction: opt["triggerAction"] as? Int,
+            authTriggerAction: opt["authTriggerAction"] as? Int,
+            skill: opt["skill"] as? String,
+            clean: opt["clean"] as? Bool,
+            clientTimezone: nil,
+            customPayload: customPayload,
+            preferredClientLanguages: opt["preferredClientLanguages"] as? [String],
+            skipWelcomeMessage: opt["skipWelcomeMessage"] as? Bool
+        )
     }
 
     // MARK: - Messaging
@@ -525,11 +661,23 @@ class RNBoostAIModule: NSObject {
         DispatchQueue.main.async(execute: {
             guard let rootVC = UIApplication.shared.windows.first?.rootViewController else { return }
 
-            let chatVC = ChatViewController(backend: ChatBackend.shared)
+            // Prefer a per-call config, otherwise the global one set via setCustomConfig.
+            var config = RNBoostAIModule.sharedCustomConfig
+            if let customConfig = customConfig,
+               let decoded = try? RNBoostAIConfigConverter.chatConfig(from: customConfig) {
+                config = decoded
+            }
+
+            let chatVC = ChatViewController(backend: ChatBackend.shared, customConfig: config)
 
             let navVC = UINavigationController(rootViewController: chatVC)
             navVC.modalPresentationStyle = .fullScreen
-            rootVC.present(navVC, animated: true)
+
+            var presentingVC: UIViewController = rootVC
+            while let presented = presentingVC.presentedViewController {
+                presentingVC = presented
+            }
+            presentingVC.present(navVC, animated: true)
         })
     }
 }

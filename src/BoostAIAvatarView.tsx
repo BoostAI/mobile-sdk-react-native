@@ -8,7 +8,6 @@ import {
   StyleProp,
   ViewStyle,
 } from 'react-native';
-import type { ChatConfig } from './types';
 import BoostAIAvatarViewNativeComponent from './specs/BoostAIAvatarViewNativeComponent';
 
 const BoostAIAvatarViewNative = BoostAIAvatarViewNativeComponent as any;
@@ -16,9 +15,10 @@ const BoostAIAvatarViewNative = BoostAIAvatarViewNativeComponent as any;
 export interface BoostAIAvatarViewProps {
   /** Avatar image resource name (Android drawable name) */
   avatarImageResource?: string;
-  /** Custom configuration */
-  customConfig?: ChatConfig;
-  /** Style */
+  /**
+   * Style. Note: custom chat styling is taken from the global config set via
+   * `BoostAI.setCustomConfig` (Fabric view props cannot carry an arbitrary config object).
+   */
   style?: StyleProp<ViewStyle>;
 }
 

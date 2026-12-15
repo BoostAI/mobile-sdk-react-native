@@ -1,327 +1,538 @@
 /**
- * Boost.ai React Native Example App
- * Replicates the native Android sample app functionality
+ * Boost.ai React Native — Feature Test Bench
+ *
+ * On-device validation harness. Every SDK method is wired to a button grouped
+ * by feature area; results and live SDK events stream into the on-screen log so
+ * each feature gives a visible pass/fail by tapping — no reliance on the Metro
+ * console. Use this to validate existing features and to test each gap as it is
+ * brought in.
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
+    ScrollView,
     StatusBar,
     StyleSheet,
     Text,
+    TextInput,
     TouchableOpacity,
     View,
-    useColorScheme,
 } from 'react-native';
-import { SafeAreaView, SafeAreaProvider } from 'react-native-safe-area-context';
-import { BoostAI, BoostAIChatView, BoostAIModalTouchable } from '@boostai/mobile-sdk-react-native';
-import type { ChatConfig } from '@boostai/mobile-sdk-react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import {
+    BoostAI,
+    BoostAIChatView,
+    BoostAIModalTouchable,
+    BoostAIAvatarView,
+} from '@boostai/mobile-sdk-react-native';
+import type { BoostAIChatViewRef } from '@boostai/mobile-sdk-react-native';
 
-type Tab = 'fullscreen' | 'avatar';
+const DOMAIN = 'sdk.boost.ai';
+const LANGUAGE = 'en-US';
+
+type Tab = 'bench' | 'fullscreen' | 'avatar';
+
+type LogLevel = 'info' | 'ok' | 'err' | 'event';
+interface LogEntry {
+    id: number;
+    level: LogLevel;
+    text: string;
+    time: string;
+}
+
+let logCounter = 0;
 
 function App(): React.JSX.Element {
-    const isDarkMode = useColorScheme() === 'dark';
-    const [activeTab, setActiveTab] = useState<Tab>('fullscreen');
-    const [isConfigured, setIsConfigured] = useState(false);
-    const [primaryColor, setPrimaryColor] = useState('#6200EE');
-    const [contrastColor, setContrastColor] = useState('#FFFFFF');
+    const [activeTab, setActiveTab] = useState<Tab>('bench');
+    const [ready, setReady] = useState(false);
+    const [log, setLog] = useState<LogEntry[]>([]);
+    const logScrollRef = useRef<ScrollView>(null);
+    const chatRef = useRef<BoostAIChatViewRef>(null);
+
+    // Shared inputs used by the feature buttons
+    const [msgText, setMsgText] = useState('hello');
+    const [actionId, setActionId] = useState('');
+    const [numValue, setNumValue] = useState('1');
+    const [fileUri, setFileUri] = useState('');
+
+    const append = useCallback((level: LogLevel, text: string) => {
+        const now = new Date();
+        const time = `${String(now.getHours()).padStart(2, '0')}:${String(
+            now.getMinutes(),
+        ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+        setLog((prev) => {
+            const next = [...prev, { id: logCounter++, level, text, time }];
+            return next.length > 200 ? next.slice(next.length - 200) : next;
+        });
+    }, []);
+
+    // Summarize an arbitrary SDK result for the log without flooding it
+    const summarize = (value: unknown): string => {
+        if (value === null || value === undefined) return String(value);
+        if (typeof value === 'string') return value;
+        try {
+            const json = JSON.stringify(value);
+            return json.length > 1500 ? json.slice(0, 1500) + '…' : json;
+        } catch {
+            return String(value);
+        }
+    };
+
+    // Wrap a promise-returning SDK call: logs start, then resolve or reject
+    const run = useCallback(
+        async (label: string, fn: () => unknown) => {
+            append('info', `▶ ${label}`);
+            try {
+                const result = await fn();
+                append('ok', `✓ ${label} → ${summarize(result)}`);
+            } catch (e: any) {
+                append('err', `✗ ${label} → ${e?.message ?? String(e)}`);
+            }
+        },
+        [append],
+    );
 
     useEffect(() => {
-        const subscriptions: any[] = [];
+        const subs: { remove: () => void }[] = [];
 
-        // Initialize the SDK - replicating MainActivity.kt initialization
-        const initializeSDK = async () => {
+        const init = async () => {
             try {
-                console.log('Initializing Boost.ai SDK...');
+                append('info', `Initializing SDK (${DOMAIN})…`);
+                await BoostAI.initialize(DOMAIN);
+                BoostAI.setLanguageCode(LANGUAGE);
 
-                // Set domain and language (from MainActivity.kt line 50-51)
-                await BoostAI.initialize('sdk.boost.ai');
-                await BoostAI.setLanguageCode('en-US');
-
-                // Set custom configuration (from MainActivity.kt line 53-74)
-                const customConfig: ChatConfig = {
-                    chatPanel: {
-                        styling: {
-                            // Uncomment to customize colors (from MainActivity.kt line 57-65)
-                            // primaryColor: '#D32F2F', // holo_red_dark
-                            // contrastColor: '#FFA726', // holo_orange_light
-                            // chatBubbles: {
-                            //   vaTextColor: '#FFFFFF',
-                            //   vaBackgroundColor: '#4CAF50', // holo_green_dark
-                            // },
-                            // buttons: {
-                            //   multiline: true,
-                            // },
-                        },
-                        settings: {
-                            // Uncomment to set conversation settings (from MainActivity.kt line 68-69)
-                            // conversationId: '[stored-conversation-id]', // Resume conversation
-                            // startLanguage: 'en-US', // Preferred language for welcome message
-                        },
-                    },
-                };
-
-                await BoostAI.setCustomConfig(customConfig);
-
-                // Listen for config updates (from MainActivity.kt line 149-151)
-                subscriptions.push(
-                    BoostAI.addConfigListener((event) => {
-                        console.log('Config received:', event.config);
-                        // Update app styling based on config (from MainActivity.kt line 133-147)
-                        if (event.config.chatPanel?.styling?.primaryColor) {
-                            setPrimaryColor(event.config.chatPanel.styling.primaryColor);
-                        }
-                        if (event.config.chatPanel?.styling?.contrastColor) {
-                            setContrastColor(event.config.chatPanel.styling.contrastColor);
-                        }
-                    })
+                subs.push(
+                    BoostAI.addMessageListener((e) =>
+                        append('event', `📩 message: ${summarize(e)}`),
+                    ),
+                );
+                subs.push(
+                    BoostAI.addConfigListener(() =>
+                        append('event', `⚙️ config received`),
+                    ),
+                );
+                subs.push(
+                    BoostAI.addBackendEventListener((e) =>
+                        append('event', `🔔 backend: ${e.type} detail=${summarize(e.detail)}`),
+                    ),
+                );
+                subs.push(
+                    BoostAI.addUIEventListener(({ event, detail }) =>
+                        append('event', `🟣 ui: ${event} detail=${summarize(detail)}`),
+                    ),
+                );
+                subs.push(
+                    BoostAI.addErrorListener((e) =>
+                        append('err', `❌ error: ${summarize(e.error)}`),
+                    ),
                 );
 
-                // Listen for backend events (from MainActivity.kt line 155-157)
-                subscriptions.push(
-                    BoostAI.addBackendEventListener((event) => {
-                        console.log('Boost backend event:', event.type, 'detail:', event.detail);
-                    })
-                );
-
-                // Listen for UI events (from MainActivity.kt line 159-161)
-                subscriptions.push(
-                    BoostAI.addUIEventListener(({detail, event}) => {
-                        console.log('Boost UI event:', event, 'detail:', detail);
-                    })
-                );
-
-                // Listen for errors (from MainActivity.kt line 153)
-                subscriptions.push(
-                    BoostAI.addErrorListener((event) => {
-                        console.error('Boost.ai error:', event.error);
-                    })
-                );
-
-                setIsConfigured(true);
-                console.log('Boost.ai SDK initialized successfully');
-            } catch (error) {
-                console.error('Failed to initialize Boost.ai SDK:', error);
+                setReady(true);
+                append('ok', 'SDK initialized');
+            } catch (e: any) {
+                append('err', `Init failed: ${e?.message ?? String(e)}`);
             }
         };
 
-        initializeSDK();
-
-        // Cleanup observers (from MainActivity.kt line 106-112)
-        return () => {
-            subscriptions.forEach(sub => sub.remove());
-        };
+        init();
+        return () => subs.forEach((s) => s.remove());
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    const backgroundStyle = {
-        backgroundColor: isDarkMode ? '#000000' : '#FFFFFF',
-    };
-
-    if (!isConfigured) {
-        return (
-            <SafeAreaView style={[styles.container, backgroundStyle]}>
-                <StatusBar
-                    barStyle={isDarkMode ? 'light-content' : 'dark-content'}
-                    backgroundColor={primaryColor}
-                />
-                <View style={styles.loadingContainer}>
-                    <Text style={styles.loadingText}>Initializing Boost.ai SDK...</Text>
-                </View>
-            </SafeAreaView>
-        );
-    }
+    const num = () => Number(numValue) || 0;
 
     return (
-        <SafeAreaView style={[styles.container, backgroundStyle]}>
-            <StatusBar
-                barStyle="light-content"
-                backgroundColor={primaryColor}
-            />
+        <SafeAreaView style={styles.container}>
+            <StatusBar barStyle="light-content" backgroundColor="#1a1a2e" />
 
-            {/* Toolbar (from MainActivity.kt line 76) */}
-            <View style={[styles.toolbar, { backgroundColor: primaryColor }]}>
-                <Text style={[styles.toolbarTitle, { color: contrastColor }]}>
-                    Boost.ai Example
+            <View style={styles.toolbar}>
+                <Text style={styles.toolbarTitle}>Boost.ai Test Bench</Text>
+                <Text style={styles.toolbarStatus}>
+                    {ready ? '● ready' : '○ init…'}
                 </Text>
             </View>
 
-            {/* Tab Layout (from MainActivity.kt line 78-95) */}
-            <View style={[styles.tabLayout, { backgroundColor: primaryColor }]}>
-                <TouchableOpacity
-                    style={[
-                        styles.tab,
-                        activeTab === 'fullscreen' && styles.tabActive,
-                    ]}
-                    onPress={() => setActiveTab('fullscreen')}>
-                    <Text style={[styles.tabText, { color: contrastColor }]}>
-                        FULLSCREEN
-                    </Text>
-                    {activeTab === 'fullscreen' && (
-                        <View style={[styles.tabIndicator, { backgroundColor: contrastColor }]} />
-                    )}
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                    style={[
-                        styles.tab,
-                        activeTab === 'avatar' && styles.tabActive,
-                    ]}
-                    onPress={() => setActiveTab('avatar')}>
-                    <Text style={[styles.tabText, { color: contrastColor }]}>
-                        AVATAR
-                    </Text>
-                    {activeTab === 'avatar' && (
-                        <View style={[styles.tabIndicator, { backgroundColor: contrastColor }]} />
-                    )}
-                </TouchableOpacity>
+            <View style={styles.tabBar}>
+                {(['bench', 'fullscreen', 'avatar'] as Tab[]).map((t) => (
+                    <TouchableOpacity
+                        key={t}
+                        style={[styles.tab, activeTab === t && styles.tabActive]}
+                        onPress={() => setActiveTab(t)}>
+                        <Text
+                            style={[
+                                styles.tabText,
+                                activeTab === t && styles.tabTextActive,
+                            ]}>
+                            {t.toUpperCase()}
+                        </Text>
+                    </TouchableOpacity>
+                ))}
             </View>
 
-            {/* Content - ViewPager with fragments (from MainActivity.kt line 83-92) */}
-            <View style={styles.content}>
-                {activeTab === 'fullscreen' ? (
-                    // ChatViewFragment (MainActivity.kt line 86-88)
-                    <BoostAIChatView
-                        style={styles.chatView}
-                    />
-                ) : (
-                    // Floating Action Button to open chat modal
-                    <View style={styles.avatarContainer}>
-                        <BoostAIModalTouchable
-                            style={styles.fab}
-                            activeOpacity={0.8}
-                        >
-                            <View style={[styles.fabInner, { backgroundColor: primaryColor }]}>
-                                {/* Chat bubble icon */}
-                                <View style={styles.chatIcon}>
-                                    <View style={[styles.chatBubble, { borderColor: contrastColor }]}>
-                                        <View style={[styles.chatDot, { backgroundColor: contrastColor }]} />
-                                        <View style={[styles.chatDot, { backgroundColor: contrastColor }]} />
-                                        <View style={[styles.chatDot, { backgroundColor: contrastColor }]} />
-                                    </View>
-                                </View>
+            {activeTab === 'bench' && (
+                <View style={styles.benchContainer}>
+                    <ScrollView style={styles.controls}>
+                        {/* Shared inputs */}
+                        <Section title="Inputs">
+                            <Field label="Text (message / smartReply / typing)">
+                                <TextInput
+                                    style={styles.input}
+                                    value={msgText}
+                                    onChangeText={setMsgText}
+                                    placeholder="message text"
+                                    placeholderTextColor="#888"
+                                />
+                            </Field>
+                            <Field label="ID (action / url / trigger / feedback id)">
+                                <TextInput
+                                    style={styles.input}
+                                    value={actionId}
+                                    onChangeText={setActionId}
+                                    placeholder="action / message id"
+                                    placeholderTextColor="#888"
+                                    autoCapitalize="none"
+                                />
+                            </Field>
+                            <Field label="Number (feedback value / rating)">
+                                <TextInput
+                                    style={styles.input}
+                                    value={numValue}
+                                    onChangeText={setNumValue}
+                                    placeholder="1"
+                                    placeholderTextColor="#888"
+                                    keyboardType="numbers-and-punctuation"
+                                />
+                            </Field>
+                            <Field label="File URI (sendFiles)">
+                                <TextInput
+                                    style={styles.input}
+                                    value={fileUri}
+                                    onChangeText={setFileUri}
+                                    placeholder="file:///… or content://…"
+                                    placeholderTextColor="#888"
+                                    autoCapitalize="none"
+                                />
+                            </Field>
+                        </Section>
+
+                        <Section title="Lifecycle">
+                            <Btn label="getConfig" onPress={() => run('getConfig', () => BoostAI.getConfig())} />
+                            <Btn label="start" onPress={() => run('start', () => BoostAI.start())} />
+                            <Btn label="stop" onPress={() => run('stop', () => BoostAI.stop())} />
+                            <Btn label="resume" onPress={() => run('resume', () => BoostAI.resume())} />
+                            <Btn label="delete" onPress={() => run('delete', () => BoostAI.delete())} />
+                            <Btn label="resetConversation" onPress={() => run('resetConversation', () => BoostAI.resetConversation())} />
+                            <Btn label="getConversationId" onPress={() => run('getConversationId', () => BoostAI.getConversationId())} />
+                            <Btn label="setConversationId(ID)" onPress={() => run('setConversationId', () => BoostAI.setConversationId(actionId || null))} />
+                        </Section>
+
+                        <Section title="Messaging">
+                            <Btn label="sendMessage(Text)" onPress={() => run('sendMessage', () => BoostAI.sendMessage(msgText))} />
+                            <Btn label="actionButton(ID)" onPress={() => run('actionButton', () => BoostAI.actionButton(actionId))} />
+                            <Btn label="urlButton(ID)" onPress={() => run('urlButton', () => BoostAI.urlButton(actionId))} />
+                            <Btn label="triggerAction(ID)" onPress={() => run('triggerAction', () => BoostAI.triggerAction(actionId))} />
+                            <Btn label="sendSmartReply(Text)" onPress={() => run('sendSmartReply', () => BoostAI.sendSmartReply(msgText))} />
+                            <Btn label="sendHumanChatMessage(Text)" onPress={() => run('sendHumanChatMessage', () => BoostAI.sendHumanChatMessage(msgText))} />
+                            <Btn label="clientTyping(Text)" onPress={() => run('clientTyping', () => BoostAI.clientTyping(msgText))} />
+                        </Section>
+
+                        <Section title="Feedback">
+                            <Btn label="sendFeedback(ID, Num)" onPress={() => run('sendFeedback', () => BoostAI.sendFeedback(actionId, num()))} />
+                            <Btn label="sendConversationFeedback(Num, Text)" onPress={() => run('sendConversationFeedback', () => BoostAI.sendConversationFeedback(num(), msgText))} />
+                        </Section>
+
+                        <Section title="Human chat">
+                            <Btn label="poll" onPress={() => run('poll', () => BoostAI.poll())} />
+                            <Btn label="pollStop" onPress={() => run('pollStop', () => BoostAI.pollStop())} />
+                        </Section>
+
+                        <Section title="File upload">
+                            <Btn label="sendFiles(File URI)" onPress={() => run('sendFiles', () => BoostAI.sendFiles(fileUri ? [{ uri: fileUri }] : [], msgText))} />
+                        </Section>
+
+                        <Section title="Config & identity">
+                            <Btn label="setLanguageCode(en-US)" onPress={() => run('setLanguageCode', () => BoostAI.setLanguageCode(LANGUAGE))} />
+                            <Btn label="setUserToken(Text)" onPress={() => run('setUserToken', () => BoostAI.setUserToken(msgText || null))} />
+                            <Btn label="setCertificatePinningEnabled(true)" onPress={() => run('setCertificatePinningEnabled', () => BoostAI.setCertificatePinningEnabled(true))} />
+                            <Btn label="setCustomConfig(primaryColor)" onPress={() => run('setCustomConfig', () => BoostAI.setCustomConfig({ chatPanel: { styling: { primaryColor: '#D32F2F', contrastColor: '#FFFFFF' } } }))} />
+                        </Section>
+
+                        <Section title="Start options">
+                            <Btn label="start({skipWelcomeMessage:true})" onPress={() => run('start(skipWelcome)', () => BoostAI.start({ skipWelcomeMessage: true }))} />
+                            <Btn label="start({filterValues:['stian']})" onPress={() => run('start(filterValues)', () => BoostAI.start({ filterValues: ['stian'] }))} />
+                            <Btn label="start({triggerAction:ID})" onPress={() => run('start(triggerAction)', () => BoostAI.start({ triggerAction: Number(actionId) || 0 }))} />
+                            <Btn label="start({customPayload})" onPress={() => run('start(customPayload)', () => BoostAI.start({ customPayload: { source: 'rn-bench', ts: Date.now() } }))} />
+                        </Section>
+
+                        <Section title="Backend setters">
+                            <Btn label="setCustomPayload({source})" onPress={() => run('setCustomPayload', () => BoostAI.setCustomPayload({ source: 'rn-bench' }))} />
+                            <Btn label="setFilterValues(['stian'])" onPress={() => run('setFilterValues', () => BoostAI.setFilterValues(['stian']))} />
+                            <Btn label="setReference(Text)" onPress={() => run('setReference', () => BoostAI.setReference(msgText))} />
+                            <Btn label="setVanId(42)" onPress={() => run('setVanId', () => BoostAI.setVanId(42))} />
+                            <Btn label="setSkill(Text)" onPress={() => run('setSkill', () => BoostAI.setSkill(msgText || null))} />
+                            <Btn label="setPollInterval(3000)" onPress={() => run('setPollInterval', () => BoostAI.setPollInterval(3000))} />
+                            <Btn label="setClean(true)" onPress={() => run('setClean', () => BoostAI.setClean(true))} />
+                            <Btn label="setAllowDeleteConversation(true)" onPress={() => run('setAllowDeleteConversation', () => BoostAI.setAllowDeleteConversation(true))} />
+                            <Btn label="setAllowAutomaticResetConversationState(false)" onPress={() => run('setAllowAutomaticResetConversationState', () => BoostAI.setAllowAutomaticResetConversationState(false))} />
+                            <Btn label="setMaxInputChars(200)" onPress={() => run('setMaxInputChars', () => BoostAI.setMaxInputChars(200))} />
+                            <Btn label="setPrivacyPolicyUrl(boost.ai)" onPress={() => run('setPrivacyPolicyUrl', () => BoostAI.setPrivacyPolicyUrl('https://boost.ai'))} />
+                            <Btn label="setAcceptLanguageHeader(en-US)" onPress={() => run('setAcceptLanguageHeader', () => BoostAI.setAcceptLanguageHeader('en-US'))} />
+                        </Section>
+
+                        <Section title="Secure chat">
+                            <Btn label="loginEvent(Text as token)" onPress={() => run('loginEvent', () => BoostAI.loginEvent(msgText))} />
+                        </Section>
+
+                        <Section title="Download & state">
+                            <Btn label="downloadConversation" onPress={() => run('downloadConversation', () => BoostAI.downloadConversation())} />
+                            <Btn label="getMessages" onPress={() => run('getMessages', async () => { const m = await BoostAI.getMessages(); return `${m.length} messages`; })} />
+                        </Section>
+
+                        <Section title="UI">
+                            <Btn label="openChatModal" onPress={() => run('openChatModal', () => BoostAI.openChatModal())} />
+                        </Section>
+
+                        <View style={styles.scrollPad} />
+                    </ScrollView>
+
+                    {/* Live log */}
+                    <View style={styles.logPanel}>
+                        <View style={styles.logHeader}>
+                            <Text style={styles.logTitle}>Log</Text>
+                            <TouchableOpacity onPress={() => setLog([])}>
+                                <Text style={styles.logClear}>clear</Text>
+                            </TouchableOpacity>
+                        </View>
+                        <ScrollView
+                            ref={logScrollRef}
+                            style={styles.logScroll}
+                            onContentSizeChange={() =>
+                                logScrollRef.current?.scrollToEnd({ animated: true })
+                            }>
+                            {log.map((e) => (
+                                <Text key={e.id} style={[styles.logLine, logStyle(e.level)]}>
+                                    {e.time}  {e.text}
+                                </Text>
+                            ))}
+                        </ScrollView>
+                    </View>
+                </View>
+            )}
+
+            {activeTab === 'fullscreen' && (
+                <View style={styles.fill}>
+                    <View style={styles.cmdBar}>
+                        {([
+                            ['close', () => chatRef.current?.close()],
+                            ['showSettings', () => chatRef.current?.showSettings()],
+                            ['hideSettings', () => chatRef.current?.hideSettings()],
+                            ['showFeedback', () => chatRef.current?.showFeedback()],
+                            ['hideFeedback', () => chatRef.current?.hideFeedback()],
+                        ] as [string, () => void][]).map(([label, fn]) => (
+                            <TouchableOpacity
+                                key={label}
+                                style={styles.cmdBtn}
+                                onPress={() => {
+                                    append('info', `▶ chatView.${label}()`);
+                                    fn();
+                                }}>
+                                <Text style={styles.cmdBtnText}>{label}</Text>
+                            </TouchableOpacity>
+                        ))}
+                    </View>
+                    <BoostAIChatView ref={chatRef} style={styles.fill} />
+                </View>
+            )}
+
+            {activeTab === 'avatar' && (
+                <View style={styles.fill}>
+                    <Text style={styles.avatarHint}>
+                        BoostAIModalTouchable (JS FAB, top) + BoostAIAvatarView (native AgentAvatarFragment, fills area, avatar bottom-right)
+                    </Text>
+                    <View style={styles.avatarRow}>
+                        <BoostAIModalTouchable style={styles.fab} activeOpacity={0.8}>
+                            <View style={styles.fabInner}>
+                                <Text style={styles.fabText}>💬</Text>
                             </View>
                         </BoostAIModalTouchable>
                     </View>
-                )}
-            </View>
+                    <BoostAIAvatarView
+                        avatarImageResource="ic_launcher"
+                        style={styles.fill}
+                    />
+                </View>
+            )}
         </SafeAreaView>
     );
 }
 
+// ---- Small presentational helpers (keep markup readable) ----
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+    return (
+        <View style={styles.section}>
+            <Text style={styles.sectionTitle}>{title}</Text>
+            <View style={styles.sectionBody}>{children}</View>
+        </View>
+    );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+    return (
+        <View style={styles.field}>
+            <Text style={styles.fieldLabel}>{label}</Text>
+            {children}
+        </View>
+    );
+}
+
+function Btn({ label, onPress }: { label: string; onPress: () => void }) {
+    return (
+        <TouchableOpacity style={styles.btn} onPress={onPress} activeOpacity={0.7}>
+            <Text style={styles.btnText}>{label}</Text>
+        </TouchableOpacity>
+    );
+}
+
+function logStyle(level: LogLevel) {
+    switch (level) {
+        case 'ok':
+            return styles.logOk;
+        case 'err':
+            return styles.logErr;
+        case 'event':
+            return styles.logEvent;
+        default:
+            return styles.logInfo;
+    }
+}
+
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-    },
-    loadingContainer: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    loadingText: {
-        fontSize: 16,
-        color: '#666',
-    },
-    toolbar: {
-        height: 56,
-        justifyContent: 'center',
-        paddingHorizontal: 16,
-        elevation: 4,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.2,
-        shadowRadius: 4,
-    },
-    toolbarTitle: {
-        fontSize: 20,
-        fontWeight: 'bold',
-    },
-    tabLayout: {
+    container: { flex: 1, backgroundColor: '#0f0f1e' },
+    fill: { flex: 1 },
+    cmdBar: {
         flexDirection: 'row',
-        elevation: 4,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.2,
-        shadowRadius: 4,
+        flexWrap: 'wrap',
+        gap: 4,
+        padding: 6,
+        backgroundColor: '#1a1a2e',
     },
+    cmdBtn: {
+        backgroundColor: '#242442',
+        borderRadius: 5,
+        paddingVertical: 6,
+        paddingHorizontal: 8,
+        borderWidth: 1,
+        borderColor: '#34345a',
+    },
+    cmdBtnText: { color: '#dfe3f5', fontSize: 11, fontWeight: '500' },
+    toolbar: {
+        height: 52,
+        backgroundColor: '#1a1a2e',
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 16,
+    },
+    toolbarTitle: { color: '#fff', fontSize: 18, fontWeight: '700' },
+    toolbarStatus: { color: '#7CFC9B', fontSize: 13 },
+    tabBar: { flexDirection: 'row', backgroundColor: '#1a1a2e' },
     tab: {
         flex: 1,
-        height: 48,
-        justifyContent: 'center',
+        height: 40,
         alignItems: 'center',
-        position: 'relative',
+        justifyContent: 'center',
+        borderBottomWidth: 2,
+        borderBottomColor: 'transparent',
     },
-    tabActive: {
-        // Active tab styling
+    tabActive: { borderBottomColor: '#6C8CFF' },
+    tabText: { color: '#9aa0b5', fontSize: 13, fontWeight: '600' },
+    tabTextActive: { color: '#fff' },
+
+    benchContainer: { flex: 1 },
+    controls: { flex: 1, paddingHorizontal: 12 },
+    scrollPad: { height: 24 },
+
+    section: { marginTop: 14 },
+    sectionTitle: {
+        color: '#6C8CFF',
+        fontSize: 12,
+        fontWeight: '700',
+        textTransform: 'uppercase',
+        letterSpacing: 0.5,
+        marginBottom: 6,
     },
-    tabText: {
+    sectionBody: { gap: 6 },
+
+    field: { marginBottom: 8 },
+    fieldLabel: { color: '#9aa0b5', fontSize: 11, marginBottom: 3 },
+    input: {
+        backgroundColor: '#1c1c30',
+        color: '#fff',
+        borderRadius: 6,
+        paddingHorizontal: 10,
+        paddingVertical: 8,
         fontSize: 14,
-        fontWeight: '500',
+        borderWidth: 1,
+        borderColor: '#2c2c44',
     },
-    tabIndicator: {
-        position: 'absolute',
-        bottom: 0,
-        left: 0,
-        right: 0,
-        height: 3,
+
+    btn: {
+        backgroundColor: '#242442',
+        borderRadius: 6,
+        paddingVertical: 10,
+        paddingHorizontal: 12,
+        borderWidth: 1,
+        borderColor: '#34345a',
     },
-    content: {
-        flex: 1,
+    btnText: { color: '#dfe3f5', fontSize: 13, fontWeight: '500' },
+
+    logPanel: {
+        height: 200,
+        backgroundColor: '#08080f',
+        borderTopWidth: 1,
+        borderTopColor: '#2c2c44',
     },
-    chatView: {
-        flex: 1,
+    logHeader: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        paddingHorizontal: 12,
+        paddingVertical: 6,
     },
+    logTitle: { color: '#9aa0b5', fontSize: 12, fontWeight: '700' },
+    logClear: { color: '#6C8CFF', fontSize: 12 },
+    logScroll: { flex: 1, paddingHorizontal: 12 },
+    logLine: { fontSize: 11, fontFamily: 'monospace', marginBottom: 2 },
+    logInfo: { color: '#9aa0b5' },
+    logOk: { color: '#7CFC9B' },
+    logErr: { color: '#FF7C8A' },
+    logEvent: { color: '#FFD479' },
+
     avatarContainer: {
         flex: 1,
         justifyContent: 'flex-end',
         alignItems: 'flex-end',
-        backgroundColor: '#f5f5f5',
         padding: 24,
     },
-    fab: {
-        borderRadius: 56,
-        elevation: 6,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.3,
-        shadowRadius: 8,
-    },
+    avatarHint: { color: '#9aa0b5', fontSize: 11, padding: 10 },
+    avatarRow: { alignItems: 'flex-end', padding: 16 },
+    fab: { borderRadius: 32, elevation: 6 },
     fabInner: {
         width: 64,
         height: 64,
         borderRadius: 32,
+        backgroundColor: '#6C8CFF',
         justifyContent: 'center',
         alignItems: 'center',
     },
-    chatIcon: {
-        width: 32,
-        height: 32,
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    chatBubble: {
-        width: 28,
-        height: 24,
-        borderWidth: 2.5,
-        borderRadius: 14,
-        borderBottomLeftRadius: 4,
-        justifyContent: 'center',
-        alignItems: 'center',
-        flexDirection: 'row',
-        gap: 3,
-    },
-    chatDot: {
-        width: 4,
-        height: 4,
-        borderRadius: 2,
-    },
+    fabText: { fontSize: 28 },
 });
 
-// Wrap with SafeAreaProvider for proper safe area handling
-function AppWithSafeArea(): React.JSX.Element {
+export default function AppWithSafeArea(): React.JSX.Element {
     return (
         <SafeAreaProvider>
             <App />
         </SafeAreaProvider>
     );
 }
-
-export default AppWithSafeArea;

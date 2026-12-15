@@ -1,32 +1,35 @@
 package com.boostai.reactnative
 
-import android.content.Intent
-import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
-import android.widget.ImageView
-import androidx.core.content.ContextCompat
-import com.boostai.reactnative.converters.ConfigConverter
+import android.util.Log
+import android.view.View
+import android.view.View.MeasureSpec
+import android.widget.FrameLayout
+import androidx.fragment.app.FragmentActivity
 import com.facebook.react.bridge.ReactApplicationContext
-import com.facebook.react.bridge.ReadableMap
-import com.facebook.react.uimanager.SimpleViewManager
 import com.facebook.react.uimanager.ThemedReactContext
+import com.facebook.react.uimanager.ViewGroupManager
 import com.facebook.react.uimanager.annotations.ReactProp
-import no.boostai.sdk.ChatBackend.Objects.ChatConfig
-import no.boostai.sdk.UI.ChatViewActivity
-import no.boostai.sdk.UI.Events.BoostUIEvents
+import no.boostai.sdk.ChatBackend.ChatBackend
+import no.boostai.sdk.UI.AgentAvatarFragment
 
 /**
- * ViewManager for Avatar Button
- * Simple button that opens ChatViewActivity when clicked
+ * ViewManager for the SDK's [AgentAvatarFragment] — a floating, inset-aware avatar that opens the
+ * chat (ChatViewActivity) when tapped. Hosts the official SDK fragment (rather than a plain
+ * ImageView) so it gets the SDK's system-bar inset positioning and behaviour.
+ *
+ * `avatarImageResource` is a drawable resource name. Custom styling is taken from the global config
+ * (`BoostAI.setCustomConfig`) — Fabric view props can't carry an arbitrary config object, matching
+ * how BoostAIChatView works.
  */
 class BoostAIAvatarViewManager(
     private val reactContext: ReactApplicationContext
-) : SimpleViewManager<ImageView>() {
+) : ViewGroupManager<FrameLayout>() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var customConfig: ChatConfig? = null
-    private var avatarDrawable: Drawable? = null
+    private var avatarFragment: AgentAvatarFragment? = null
+    private var avatarImageResId: Int? = null
 
     companion object {
         const val REACT_CLASS = "BoostAIAvatarView"
@@ -34,84 +37,100 @@ class BoostAIAvatarViewManager(
 
     override fun getName(): String = REACT_CLASS
 
-    override fun createViewInstance(reactContext: ThemedReactContext): ImageView {
-        val imageView = ImageView(reactContext)
-
-        // Set default avatar if available
-        try {
-            // Try to load default avatar (matching native sample app)
-            val resourceId = reactContext.resources.getIdentifier(
-                "agent",
-                "mipmap",
-                reactContext.packageName
-            )
-            if (resourceId != 0) {
-                avatarDrawable = ContextCompat.getDrawable(reactContext, resourceId)
-                imageView.setImageDrawable(avatarDrawable)
+    override fun createViewInstance(reactContext: ThemedReactContext): FrameLayout {
+        // Custom FrameLayout that forces a layout pass through to the embedded fragment view —
+        // Fabric does not propagate layout to fragment children automatically.
+        val container = object : FrameLayout(reactContext) {
+            override fun requestLayout() {
+                super.requestLayout()
+                post {
+                    if (width > 0 && height > 0) {
+                        measure(
+                            MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                            MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY)
+                        )
+                        layout(left, top, right, bottom)
+                    }
+                }
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
+
+            override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+                super.onLayout(changed, l, t, r, b)
+                val w = r - l
+                val h = b - t
+                for (i in 0 until childCount) {
+                    val child = getChildAt(i)
+                    if (w > 0 && h > 0) {
+                        child.measure(
+                            MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+                            MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY)
+                        )
+                        child.layout(0, 0, w, h)
+                    }
+                }
+            }
         }
 
-        // Set click listener to open chat
-        imageView.setOnClickListener {
-            openChat()
+        container.id = View.generateViewId()
+
+        container.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                container.removeOnAttachStateChangeListener(this)
+                mainHandler.post { initAvatarFragment(reactContext, container) }
+            }
+
+            override fun onViewDetachedFromWindow(v: View) {}
+        })
+
+        return container
+    }
+
+    private fun initAvatarFragment(context: ThemedReactContext, container: FrameLayout) {
+        val activity = context.currentActivity as? FragmentActivity
+        if (activity == null) {
+            Log.e("BoostAIAvatarView", "Current activity is not a FragmentActivity")
+            return
         }
+        activity.runOnUiThread {
+            try {
+                val fragment = AgentAvatarFragment(avatarImageResId, ChatBackend.customConfig)
+                avatarFragment = fragment
+                activity.supportFragmentManager.beginTransaction()
+                    .replace(container.id, fragment, "agent_avatar_fragment")
+                    .commitNow()
 
-        // Make it circular
-        imageView.scaleType = ImageView.ScaleType.CENTER_CROP
-        imageView.clipToOutline = true
-
-        return imageView
+                container.post {
+                    container.requestLayout()
+                    for (i in 0 until container.childCount) {
+                        container.getChildAt(i)?.requestLayout()
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("BoostAIAvatarView", "Error initializing avatar fragment", e)
+            }
+        }
     }
 
     @ReactProp(name = "avatarImageResource")
-    fun setAvatarImageResource(view: ImageView, resourceName: String?) {
+    fun setAvatarImageResource(view: FrameLayout, resourceName: String?) {
         if (resourceName.isNullOrBlank()) return
-
-        mainHandler.post {
-            try {
-                val resourceId = reactContext.resources.getIdentifier(
-                    resourceName,
-                    "drawable",
-                    reactContext.packageName
-                )
-                if (resourceId != 0) {
-                    avatarDrawable = ContextCompat.getDrawable(reactContext, resourceId)
-                    view.setImageDrawable(avatarDrawable)
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
+        // Look in drawable first, then mipmap (launcher-style icons live in mipmap).
+        var resId = reactContext.resources.getIdentifier(
+            resourceName, "drawable", reactContext.packageName
+        )
+        if (resId == 0) {
+            resId = reactContext.resources.getIdentifier(
+                resourceName, "mipmap", reactContext.packageName
+            )
+        }
+        if (resId != 0) {
+            avatarImageResId = resId
+            avatarFragment?.avatarImageResource = resId
         }
     }
 
-    @ReactProp(name = "customConfig")
-    fun setCustomConfig(view: ImageView, config: ReadableMap?) {
-        if (config != null) {
-            customConfig = ConfigConverter.toKotlinConfig(config)
-        }
-    }
-
-    private fun openChat() {
-        mainHandler.post {
-            val activity = reactContext.currentActivity ?: return@post
-
-            try {
-                val intent = Intent(activity, ChatViewActivity::class.java).apply {
-                    putExtra(ChatViewActivity.IS_DIALOG, true)
-                    customConfig?.let {
-                        putExtra(ChatViewActivity.CUSTOM_CONFIG, it)
-                    }
-                }
-
-                activity.startActivity(intent)
-
-                // Emit UI event
-                BoostUIEvents.notifyObservers(BoostUIEvents.Event.chatPanelOpened, null)
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        }
+    override fun onDropViewInstance(view: FrameLayout) {
+        super.onDropViewInstance(view)
+        avatarFragment = null
     }
 }

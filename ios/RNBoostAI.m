@@ -36,6 +36,25 @@ RCT_EXTERN_METHOD(setCertificatePinningEnabled:(BOOL)enabled)
 
 RCT_EXTERN_METHOD(registerFont:(NSString *)name resourceId:(NSNumber *)resourceId)
 
+// Backend properties
+RCT_EXTERN_METHOD(setCustomPayload:(NSDictionary *)payload)
+RCT_EXTERN_METHOD(setFilterValues:(NSArray *)values)
+RCT_EXTERN_METHOD(setReference:(NSString *)reference)
+RCT_EXTERN_METHOD(setVanId:(NSNumber *)vanId)
+RCT_EXTERN_METHOD(setSkill:(NSString *)skill)
+RCT_EXTERN_METHOD(setPollInterval:(NSNumber *)intervalMs)
+RCT_EXTERN_METHOD(setClean:(BOOL)clean)
+RCT_EXTERN_METHOD(setAllowDeleteConversation:(BOOL)allow)
+RCT_EXTERN_METHOD(setAllowAutomaticResetConversationState:(BOOL)allow)
+RCT_EXTERN_METHOD(setMaxInputChars:(NSNumber *)maxChars)
+RCT_EXTERN_METHOD(setPrivacyPolicyUrl:(NSString *)url)
+RCT_EXTERN_METHOD(setAcceptLanguageHeader:(NSString *)header)
+
+// Secure chat
+RCT_EXTERN_METHOD(loginEvent:(NSString *)userToken
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject)
+
 // Conversation Control
 RCT_EXTERN_METHOD(start:(NSDictionary *)options
                   resolve:(RCTPromiseResolveBlock)resolve

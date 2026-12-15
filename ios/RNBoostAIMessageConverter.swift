@@ -100,6 +100,9 @@ class RNBoostAIMessageConverter {
         if let source = payload.source {
             dict["source"] = source
         }
+        if let style = payload.style {
+            dict["style"] = style
+        }
         if let fullScreen = payload.fullScreen {
             dict["fullscreen"] = fullScreen
         }

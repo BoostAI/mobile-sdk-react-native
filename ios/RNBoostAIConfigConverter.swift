@@ -10,6 +10,61 @@ import BoostAI
 
 class RNBoostAIConfigConverter {
 
+    /// camelCase (JS / TS `Messages`) → the SDK's dot-separated decode keys. Keys not listed here
+    /// (`back`, `chatServiceUnavailable`, `retry`) either need no change or aren't decodable.
+    private static let messageKeyToSerial: [String: String] = [
+        "closeWindow": "close.window",
+        "composeCharactersUsed": "compose.characters.used",
+        "composePlaceholder": "compose.placeholder",
+        "deleteConversation": "delete.conversation",
+        "downloadConversation": "download.conversation",
+        "feedbackPlaceholder": "feedback.placeholder",
+        "feedbackPrompt": "feedback.prompt",
+        "feedbackThumbsDown": "feedback.thumbs.down",
+        "feedbackThumbsUp": "feedback.thumbs.up",
+        "filterSelect": "filter.select",
+        "headerText": "header.text",
+        "loggedIn": "logged.in",
+        "messageThumbsDown": "message.thumbs.down",
+        "messageThumbsUp": "message.thumbs.up",
+        "minimizeWindow": "minimize.window",
+        "openMenu": "open.menu",
+        "opensInNewTab": "opens.in.new.tab",
+        "privacyPolicy": "privacy.policy",
+        "submitFeedback": "submit.feedback",
+        "submitMessage": "submit.message",
+        "textTooLong": "text.too.long",
+        "uploadFile": "upload.file",
+        "uploadFileError": "upload.file.error",
+        "uploadFileProgress": "upload.file.progress",
+        "uploadFileSuccess": "upload.file.success",
+        "generatedByAiDisclaimer": "generated.by.ai.disclaimer",
+    ]
+
+    /// Decode a JS config dict into a `ChatConfig`. The SDK's `Messages` decodes from dot-separated
+    /// keys while JS sends camelCase, so the `messages` sub-dicts are rewritten before decoding
+    /// (chatPanel/styling/settings already use camelCase CodingKeys and decode as-is).
+    static func chatConfig(from dict: [String: Any]) throws -> ChatConfig {
+        var normalized = dict
+        if let messages = dict["messages"] as? [String: Any] {
+            var fixedMessages: [String: Any] = [:]
+            for (lang, value) in messages {
+                if let langDict = value as? [String: Any] {
+                    var fixed: [String: Any] = [:]
+                    for (k, v) in langDict {
+                        fixed[messageKeyToSerial[k] ?? k] = v
+                    }
+                    fixedMessages[lang] = fixed
+                } else {
+                    fixedMessages[lang] = value
+                }
+            }
+            normalized["messages"] = fixedMessages
+        }
+        let data = try JSONSerialization.data(withJSONObject: normalized)
+        return try JSONDecoder().decode(ChatConfig.self, from: data)
+    }
+
     static func configToDictionary(_ config: ChatConfig?) -> [String: Any] {
         guard let config = config else { return [:] }
 
@@ -28,33 +83,37 @@ class RNBoostAIConfigConverter {
     }
 
     private static func languageToDictionary(_ messages: Messages) -> [String: Any] {
+        // camelCase keys to match the TS `Messages` type (and the Android converter).
         return [
             "back": messages.back,
-            "close.window": messages.closeWindow,
-            "compose.characters.used": messages.composeCharactersUsed,
-            "compose.placeholder": messages.composePlaceholder,
-            "delete.conversation": messages.deleteConversation,
-            "download.conversation": messages.downloadConversation,
-            "feedback.placeholder": messages.feedbackPlaceholder,
-            "feedback.prompt": messages.feedbackPrompt,
-            "feedback.thumbs.down": messages.feedbackThumbsDown,
-            "feedback.thumbs.up": messages.feedbackThumbsUp,
-            "filter.select": messages.filterSelect,
-            "header.text": messages.headerText,
-            "logged.in": messages.loggedIn,
-            "message.thumbs.down": messages.messageThumbsDown,
-            "message.thumbs.up": messages.messageThumbsUp,
-            "minimize.window": messages.minimizeWindow,
-            "open.menu": messages.openMenu,
-            "opens.in.new.tab": messages.opensInNewTab,
-            "privacy.policy": messages.privacyPolicy,
-            "submit.feedback": messages.submitFeedback,
-            "submit.message": messages.submitMessage,
-            "text.too.long": messages.textTooLong,
-            "upload.file": messages.uploadFile,
-            "upload.file.error": messages.uploadFileError,
-            "upload.file.progress": messages.uploadFileProgress,
-            "upload.file.success": messages.uploadFileSuccess
+            "closeWindow": messages.closeWindow,
+            "composeCharactersUsed": messages.composeCharactersUsed,
+            "composePlaceholder": messages.composePlaceholder,
+            "deleteConversation": messages.deleteConversation,
+            "downloadConversation": messages.downloadConversation,
+            "feedbackPlaceholder": messages.feedbackPlaceholder,
+            "feedbackPrompt": messages.feedbackPrompt,
+            "feedbackThumbsDown": messages.feedbackThumbsDown,
+            "feedbackThumbsUp": messages.feedbackThumbsUp,
+            "filterSelect": messages.filterSelect,
+            "headerText": messages.headerText,
+            "loggedIn": messages.loggedIn,
+            "messageThumbsDown": messages.messageThumbsDown,
+            "messageThumbsUp": messages.messageThumbsUp,
+            "minimizeWindow": messages.minimizeWindow,
+            "openMenu": messages.openMenu,
+            "opensInNewTab": messages.opensInNewTab,
+            "privacyPolicy": messages.privacyPolicy,
+            "submitFeedback": messages.submitFeedback,
+            "submitMessage": messages.submitMessage,
+            "textTooLong": messages.textTooLong,
+            "uploadFile": messages.uploadFile,
+            "uploadFileError": messages.uploadFileError,
+            "uploadFileProgress": messages.uploadFileProgress,
+            "uploadFileSuccess": messages.uploadFileSuccess,
+            "chatServiceUnavailable": messages.chatServiceUnavailable,
+            "retry": messages.retry,
+            "generatedByAiDisclaimer": messages.generatedByAiDisclaimer
         ]
     }
 
@@ -167,6 +226,36 @@ class RNBoostAIConfigConverter {
         }
         if let skill = settings.skill {
             dict["skill"] = skill
+        }
+        if let url = settings.fileUploadServiceEndpointUrl {
+            dict["fileUploadServiceEndpointUrl"] = url
+        }
+        if let seconds = settings.fileExpirationSeconds {
+            dict["fileExpirationSeconds"] = seconds
+        }
+        if let remember = settings.rememberConversation {
+            dict["rememberConversation"] = remember
+        }
+        if let duration = settings.rememberConversationExpirationDuration {
+            dict["rememberConversationExpirationDuration"] = duration
+        }
+        if let requestFeedback = settings.requestFeedback {
+            dict["requestFeedback"] = requestFeedback
+        }
+        if let startTriggerActionId = settings.startTriggerActionId {
+            dict["startTriggerActionId"] = startTriggerActionId
+        }
+        if let triggerActionOnResume = settings.triggerActionOnResume {
+            dict["triggerActionOnResume"] = triggerActionOnResume
+        }
+        if let skipWelcomeMessage = settings.skipWelcomeMessage {
+            dict["skipWelcomeMessage"] = skipWelcomeMessage
+        }
+        if let aiLabel = settings.aiGeneratedContentLabelEnabled {
+            dict["aiGeneratedContentLabelEnabled"] = aiLabel
+        }
+        if let customPayload = settings.customPayload {
+            dict["customPayload"] = customPayload.value
         }
 
         return dict

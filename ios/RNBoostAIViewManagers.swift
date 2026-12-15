@@ -21,34 +21,44 @@ class BoostAIChatViewManager: RCTViewManager {
         return container
     }
 
+    private func withChatViewController(_ reactTag: NSNumber, _ action: @escaping (ChatViewController) -> Void) {
+        bridge.uiManager.addUIBlock { _, viewRegistry in
+            guard let view = viewRegistry?[reactTag] as? RNChatViewContainer,
+                  let chatVC = view.chatViewController else { return }
+            action(chatVC)
+        }
+    }
+
     @objc
     func close(_ reactTag: NSNumber) {
-        // Close command
+        withChatViewController(reactTag) { $0.dismiss(animated: true) }
     }
 
     @objc
     func showSettings(_ reactTag: NSNumber) {
-        // Show settings
+        withChatViewController(reactTag) { $0.showMenu() }
     }
 
     @objc
     func hideSettings(_ reactTag: NSNumber) {
-        // Hide settings
+        withChatViewController(reactTag) { $0.hideMenu() }
     }
 
     @objc
     func showFeedback(_ reactTag: NSNumber) {
-        // Show feedback
+        withChatViewController(reactTag) { $0.showConversationFeedbackInput() }
     }
 
     @objc
     func hideFeedback(_ reactTag: NSNumber) {
-        // Hide feedback
+        // The iOS SDK has no `hideConversationFeedbackInput`; `hideMenu()` dismisses the menu/feedback
+        // overlay, which is the closest available behaviour.
+        withChatViewController(reactTag) { $0.hideMenu() }
     }
 }
 
 class RNChatViewContainer: UIView {
-    private var chatViewController: ChatViewController?
+    var chatViewController: ChatViewController?
     private weak var parentViewController: UIViewController?
 
     override func didMoveToWindow() {
@@ -75,8 +85,9 @@ class RNChatViewContainer: UIView {
             return
         }
 
-        // Create ChatViewController
-        let chatVC = ChatViewController(backend: ChatBackend.shared)
+        // Create ChatViewController with the custom config set from JS (if any).
+        let chatVC = ChatViewController(backend: ChatBackend.shared,
+                                        customConfig: RNBoostAIModule.sharedCustomConfig)
 
         // Add as child view controller
         parentVC.addChild(chatVC)
@@ -113,7 +124,8 @@ class BoostAIAvatarViewManager: RCTViewManager {
     }
 
     override func view() -> UIView! {
-        let avatarView = AgentAvatarView(backend: ChatBackend.shared)
+        let avatarView = AgentAvatarView(backend: ChatBackend.shared,
+                                         customConfig: RNBoostAIModule.sharedCustomConfig)
         avatarView.avatarSize = 60.0
 
         // Add tap gesture to present chat modally
@@ -129,7 +141,8 @@ class BoostAIAvatarViewManager: RCTViewManager {
             guard let window = UIApplication.shared.windows.first,
                   let rootVC = window.rootViewController else { return }
 
-            let chatVC = ChatViewController(backend: ChatBackend.shared)
+            let chatVC = ChatViewController(backend: ChatBackend.shared,
+                                            customConfig: RNBoostAIModule.sharedCustomConfig)
 
             let navVC = UINavigationController(rootViewController: chatVC)
             navVC.modalPresentationStyle = .fullScreen

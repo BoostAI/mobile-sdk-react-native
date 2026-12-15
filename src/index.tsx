@@ -13,6 +13,9 @@ export type { BoostAIChatViewProps, BoostAIChatViewRef } from './BoostAIChatView
 export { BoostAIModalTouchable } from './BoostAIModalTouchable';
 export type { BoostAIModalTouchableProps } from './BoostAIModalTouchable';
 
+export { BoostAIAvatarView } from './BoostAIAvatarView';
+export type { BoostAIAvatarViewProps } from './BoostAIAvatarView';
+
 // Hooks
 export { useBoostAI } from './hooks/useBoostAI';
 export type { UseBoostAIOptions, UseBoostAIResult } from './hooks/useBoostAI';

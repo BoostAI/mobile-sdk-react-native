@@ -73,5 +73,8 @@ dependencies {
     implementation 'com.facebook.react:react-native:+'
 
     // Boost.ai SDK from JitPack
-    implementation 'com.github.BoostAI:mobile-sdk-android:1.2.22'
+    // 1.2.25+ adds edge-to-edge / window-inset handling required on Android 15+ (targetSdk 35+),
+    // where the OS forces edge-to-edge and 1.2.22 rendered under the status/navigation bars.
+    // 1.2.31 fixes the CommandLoginEvent serialization bug (loginEvent now works on Android).
+    implementation 'com.github.BoostAI:mobile-sdk-android:1.2.31'
 }

@@ -14,6 +14,8 @@ import type {
   ErrorEvent,
   UIEvent,
   ClientTyping,
+  StartOptions,
+  ResumeOptions,
 } from './types';
 
 // Use TurboModule directly
@@ -139,6 +141,85 @@ class BoostAIModuleClass {
     BoostAIModuleNative.registerFont(name, resourceId);
   }
 
+  // ==================== Backend properties ====================
+
+  /**
+   * Set a free-form custom payload forwarded to external APIs on each request
+   * @param payload - Arbitrary JSON object, or null to clear
+   */
+  setCustomPayload(payload: Record<string, unknown> | null): void {
+    BoostAIModuleNative.setCustomPayload(payload);
+  }
+
+  /**
+   * Set the user-group filter values
+   * @param values - Array of filter value strings (pass [] to clear)
+   */
+  setFilterValues(values: string[]): void {
+    BoostAIModuleNative.setFilterValues(values);
+  }
+
+  /** Set the conversation reference string */
+  setReference(reference: string): void {
+    BoostAIModuleNative.setReference(reference);
+  }
+
+  /** Set the VAN id */
+  setVanId(vanId: number): void {
+    BoostAIModuleNative.setVanId(vanId);
+  }
+
+  /** Set the human-chat skill */
+  setSkill(skill: string | null): void {
+    BoostAIModuleNative.setSkill(skill);
+  }
+
+  /** Set the human-chat poll interval in milliseconds */
+  setPollInterval(intervalMs: number): void {
+    BoostAIModuleNative.setPollInterval(intervalMs);
+  }
+
+  /** Request clean (plain-text) responses instead of HTML */
+  setClean(clean: boolean): void {
+    BoostAIModuleNative.setClean(clean);
+  }
+
+  /** Allow the conversation to be deleted (affects stop/delete behavior) */
+  setAllowDeleteConversation(allow: boolean): void {
+    BoostAIModuleNative.setAllowDeleteConversation(allow);
+  }
+
+  /** Allow the SDK to automatically reset local state on stop/delete */
+  setAllowAutomaticResetConversationState(allow: boolean): void {
+    BoostAIModuleNative.setAllowAutomaticResetConversationState(allow);
+  }
+
+  /** Set the maximum number of input characters */
+  setMaxInputChars(maxChars: number): void {
+    BoostAIModuleNative.setMaxInputChars(maxChars);
+  }
+
+  /** Set the privacy policy URL */
+  setPrivacyPolicyUrl(url: string): void {
+    BoostAIModuleNative.setPrivacyPolicyUrl(url);
+  }
+
+  /** Set the Accept-Language header sent with requests */
+  setAcceptLanguageHeader(header: string | null): void {
+    BoostAIModuleNative.setAcceptLanguageHeader(header);
+  }
+
+  // ==================== Secure Chat ====================
+
+  /**
+   * Send a secure-chat login event for an authenticated user
+   * @param userToken - The authenticated user token
+   * @returns Promise resolving to the API message
+   */
+  loginEvent(userToken: string): Promise<APIMessage> {
+    return BoostAIModuleNative.loginEvent(userToken);
+  }
+
   // ==================== Conversation Control ====================
 
   /**
@@ -146,7 +227,7 @@ class BoostAIModuleClass {
    * @param options - Start options (optional)
    * @returns Promise resolving to API message
    */
-  start(options?: any): Promise<APIMessage> {
+  start(options?: StartOptions): Promise<APIMessage> {
     return BoostAIModuleNative.start(options || null);
   }
 
@@ -163,7 +244,7 @@ class BoostAIModuleClass {
    * @param options - Resume options (optional)
    * @returns Promise resolving to API message
    */
-  resume(options?: any): Promise<APIMessage> {
+  resume(options?: ResumeOptions): Promise<APIMessage> {
     return BoostAIModuleNative.resume(options || null);
   }
 

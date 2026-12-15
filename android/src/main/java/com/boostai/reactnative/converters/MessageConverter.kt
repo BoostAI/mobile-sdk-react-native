@@ -207,6 +207,7 @@ object MessageConverter {
         payload.text?.let { map.putString("text", it) }
         payload.url?.let { map.putString("url", it) }
         payload.source?.let { map.putString("source", it) }
+        payload.style?.let { map.putString("style", it) }
         payload.fullScreen?.let { map.putBoolean("fullScreen", it) }
         payload.json?.let { map.putMap("json", jsonElementToMap(it)) }
         payload.links?.let { map.putArray("links", linksToArray(it)) }
@@ -258,6 +259,18 @@ object MessageConverter {
                 putJsonElement(map, "value", json)
                 map
             }
+        }
+    }
+
+    /**
+     * Write a nullable [JsonElement] into [map] under [key], preserving its shape
+     * (object / array / primitive). Used to forward backend-event `detail` payloads.
+     */
+    fun putJsonValue(map: WritableMap, key: String, element: JsonElement?) {
+        if (element == null) {
+            map.putNull(key)
+        } else {
+            putJsonElement(map, key, element)
         }
     }
 
