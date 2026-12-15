@@ -1,0 +1,246 @@
+# Testing strategy — `@boostai/mobile-sdk-react-native`
+
+The library is a thin bridge: a JS wrapper (`src/BoostAIModule.ts`, hooks, components) over two
+independent native modules (iOS Swift on BoostAI iOS SDK 1.3.5, Android Kotlin on BoostAI Android
+SDK 1.3.2). Almost every real bug so far was a **parity bug** — one platform dropping a key, emitting
+a different shape, or ignoring a setting the other honours. The test layers are arranged so each
+class of bug is caught at the cheapest layer that can see it.
+
+| Layer | Runs where | Catches | Cannot catch |
+|---|---|---|---|
+| 1. JS unit (jest) | Node, CI, < 5 s | Wrong args/defaults forwarded to native, feedback mapping, event names/subscriptions, hook state logic, component props and view-command names | Anything native does with the args |
+| 2. Native converter unit (JUnit / XCTest) | JVM / iOS simulator, no network | Key naming (camelCase vs dotted/snake), number fidelity, null handling, unknown enums → `'unknown'`, colour formats, lossless config round-trip, customer-config decode | SDK runtime behaviour, threading, bridge marshalling |
+| 3. On-device Parity Suite | Example app on device/simulator against `sdk.boost.ai` | End-to-end behaviour through the real SDK and bridge; cross-platform differences (side-by-side screenshots / `[PARITY]` JSON) | Pixel-level UI, flows that need a human agent or a real user token |
+| 4. Manual checks | Example app (Test Bench + Parity Suite step 38) | Visual config application, UI events from real taps, human chat, secure chat, file upload | — |
+
+---
+
+## 1. JS unit tests
+
+```bash
+npm test               # jest
+npm run test:types     # type-check the tests (src/__tests__/tsconfig.json)
+npm run typescript     # type-check the library (tests excluded)
+```
+
+* Config: `jest.config.js` (preset `react-native`, RN 0.83). Babel options are inline
+  (`@react-native/babel-preset`, includes the codegen plugin for `*NativeComponent.ts`), so the tests do
+  not depend on the root `babel.config.js` (which references the uninstalled
+  `metro-react-native-babel-preset` and is not used by `bob build`).
+* The TurboModule is mocked at `TurboModuleRegistry.getEnforcing('BoostAI')`
+  (`src/__tests__/__support__/setup.ts` → `nativeBoostAIMock.ts`, typed as `jest.Mocked<Spec>`).
+  Everything else is real, including `NativeEventEmitter`, so event tests go through
+  `RCTDeviceEventEmitter` exactly like native events do.
+* Tests are excluded from the build: `bob` ignores `**/__tests__/**`, `tsconfig.build.json` excludes
+  them, and `package.json#files` has `!**/__tests__`.
+* Known bugs are pinned with `it.failing(...)` + a `BUG` comment. They pass while the bug exists and
+  turn red when it is fixed — then change them to `it(...)`.
+
+Files:
+
+| File | Covers |
+|---|---|
+| `src/__tests__/BoostAIModule.test.ts` | Spec ↔ wrapper completeness, every method's forwarded args (table), defaults (`start()`→`null`, `sendConversationFeedback(r)`→`text null`, `''`→`null`), `setFilterValues(null)`, rejections pass through with `code`/`userInfo`, `sendFeedback` mapping, listener event names + removal |
+| `src/__tests__/hooks.test.tsx` | `useBoostAI` (init order, customConfig, autoStart, errors, `conversationIdChanged`), `useBoostAIMessages`, `useBoostAIEvents`, `useBoostAIAllEvents` |
+| `src/__tests__/components.test.tsx` | `BoostAIChatView` host props + 5 view commands, `BoostAIAvatarView` props, `BoostAIModalTouchable` press → `openChatModal` |
+
+## 2. Native converter unit tests (drafts in `test-designs/`)
+
+Drafts are written against the converter APIs as of the parity work and must be re-checked once
+the iOS/Android parity branches land (API names may move). Details and exact snippets:
+`test-designs/android/README.md` and `test-designs/ios/README.md`.
+
+### Android — JVM JUnit (`android/src/test/java/...`)
+
+1. Copy the drafts (no `android/src/test` exists yet):
+   `mkdir -p android/src/test && cp -R test-designs/android/src/test/java android/src/test/`
+2. Add to `android/build.gradle`:
+   ```groovy
+   android {
+       testOptions {
+           unitTests {
+               includeAndroidResources = false
+               returnDefaultValues = false   // keep android.jar stubs throwing; Color is handled by Robolectric
+               all { jvmArgs '-XX:+EnableDynamicAgentLoading' }   // MockK inline agent on JDK 21+
+           }
+       }
+   }
+   dependencies {
+       testImplementation 'junit:junit:4.13.2'
+       testImplementation 'io.mockk:mockk:1.14.2'
+       testImplementation 'org.robolectric:robolectric:4.14.1'   // ColorConverter + main Looper only
+   }
+   ```
+   Why: `Arguments.createMap()/createArray()` return JNI-backed `WritableNativeMap/Array` that cannot
+   load on the JVM, so `testutil/BridgeFixtures.kt` uses `mockkStatic(Arguments::class)` to return
+   `JavaOnlyMap/JavaOnlyArray`. Its `jsMap()/jsArray()` wrappers mimic device behaviour (deep
+   `toHashMap()`, numbers as `Double`). `ConfigConverter` still calls `Arguments.makeNativeMap`
+   (messages, filter options), which cannot be stubbed; two tests stay `@Ignore`d until that code reads
+   the values with `getMap()` instead.
+3. Run from the example app. It builds the library from the **copy** in `node_modules`, so sync first:
+   ```sh
+   ./setup-and-tools/install-local-boostai.sh android
+   cd RNBoostAIExample/android && ./gradlew :boostai_mobile-sdk-react-native:testDebugUnitTest
+   ```
+4. Delete `test-designs/` once the tests are wired (the install script rsyncs it into `node_modules` too).
+
+The Android drafts have **not been compiled yet**. Assertions are grouped CONTRACT / CURRENT /
+PENDING DECISION (`@Ignore`).
+
+### iOS — XCTest via podspec `test_spec`
+
+1. Copy `test-designs/ios/Tests/*.swift` to `ios-tests/` (**outside `ios/`**: the podspec's
+   `source_files = "ios/**/*.{h,m,swift}"` would otherwise compile tests into the library), or keep
+   them in `ios/Tests` and add `s.exclude_files = "ios/Tests/**"`.
+2. Podspec (tests use `@testable import boostai_react_native`; no extra dependency needed):
+   ```ruby
+   s.test_spec 'Tests' do |t|
+     t.source_files = 'ios-tests/**/*.swift'
+     # t.requires_app_host = true   # only if the hostless bundle fails to load React
+   end
+   ```
+3. Example `Podfile`: declare the pod explicitly **before** `use_native_modules!` (autolinking only
+   skips pods that are already declared):
+   `pod 'boostai-react-native', :path => '../node_modules/@boostai/mobile-sdk-react-native', :testspecs => ['Tests']`,
+   then `pod install`.
+4. Run: `xcodebuild test -workspace RNBoostAIExample/ios/RNBoostAIExample.xcworkspace
+   -scheme boostai-react-native-Unit-Tests -destination 'platform=iOS Simulator,name=<sim>'`.
+
+The iOS drafts (38 tests) were verified once in a scratch `swiftc` build against the BoostAI 1.3.5
+sources and copies of the converters; the pod `test_spec` wiring itself has not been run yet.
+Assertions where current code diverges from the contract are wrapped in strict `XCTExpectFailure`.
+
+## 3. On-device Parity Suite
+
+`RNBoostAIExample/ParitySuite.tsx`, opened from the **PARITY** tab of the example app.
+
+1. Link the working tree into the example (`setup-and-tools/install-local-boostai.sh <ios|android>`),
+   build and launch the app on both platforms.
+2. Tap **Run parity suite** on both devices. One step (38) asks the tester to look at the opened chat,
+   close it and tap PASS/FAIL. The run takes ~1–2 minutes.
+3. Compare: the header shows `PASS/FAIL/INFO` counts and the two fingerprints (config hash, start
+   response shape hash). Rows are `STATUS id title` + the actual value. Tap a fingerprint row to expand
+   its leaf-path list. A machine-readable line `[PARITY] {...}` is logged at the end
+   (`adb logcat | grep PARITY`; Metro console on iOS) for a textual diff.
+4. Restart the app afterwards (step 43 sets a vanId that cannot be unset).
+
+Rules: PASS/FAIL rows have one right answer on each device; **INFO rows must show the same value on
+both platforms** (fingerprints, emoji length, poll outcome, event counts). Each step sets up its own
+conversation, has a 20 s timeout (a hung native promise reports `FAIL TIMEOUT`), and never aborts the run.
+
+## 4. Manual checks
+
+Still manual (need a human, a human-chat agent or real credentials): `loginEvent` with a real user
+token, human chat (`poll`, `sendSmartReply`, `sendHumanChatMessage` in human mode), `sendFiles`
+(Android: see `tasks.md` for the run-as trick; iOS: not implemented), `registerFont` (Android only),
+UI events from specific taps (feedback thumbs, menu, links), embedded `BoostAIChatView` commands
+(Test Bench FULLSCREEN tab), avatar view, inset/edge-to-edge rendering.
+
+---
+
+## Parity matrix
+
+Legend: **J** = JS unit, **N** = native unit (A = Android, I = iOS), **D** = on-device suite step id,
+**M** = manual. "Expected" is the behaviour both platforms must show identically.
+
+### Cross-cutting rules
+
+| Rule | J | N | D | M | Expected (both platforms) |
+|---|---|---|---|---|---|
+| Event names | ✔ | | 39–42 | | Exactly `BoostAI:onMessageReceived`, `:onConfigReceived`, `:onBackendEvent`, `:onError`, `:onUIEvent` |
+| UI event names camelCase | | A/I | 39 | ✔ | `chatPanelOpened`, `filterValuesChanged`, … (= `BoostAIEvent` in `src/types/Events.ts`) |
+| UI/backend event `detail` | ✔ | A/I | | ✔ | JSON-compatible value passed through as-is (`string[]` for `filterValuesChanged`, URL string for `externalLinkClicked`, object for backend events) — never `String(describing:)`/`toString()` |
+| Output keys camelCase | | A/I | 02, 06 | | No dotted (`close.window`) or snake_case keys in any config/message output (free-form `customPayload`/`json` excepted) |
+| Message output shape | | A/I | 06 | | Same key set for the same server response; absent ≠ `null` must not differ between platforms |
+| Unknown enums | | A/I | | | Unknown `chatStatus`, element `type`, link `function` → `'unknown'` (never crash, never drop the message) |
+| Numbers | | A/I | 34 | | Integer fields (ids, `vanId`, `maxInputChars`, `contextTopicIntentId`, `fileExpirationSeconds`) arrive as integers; `customPayload` doubles keep fractions |
+| Colours | | A/I | 03 | | One hex format on read-back and one meaning for 8-digit input. **Today they differ:** iOS emits `#RRGGBB` (`#RRGGBBAA` when not opaque) and reads 8 digits as RGBA; Android emits `#AARRGGBB` and reads 8 digits as ARGB. An invalid colour resolves on iOS (set to nil) but rejects on Android |
+| `payload.json` | | A/I | 06 | | Passed through as-is (object, array or primitive). **Today** Android wraps non-object values as `{value: …}` |
+| Dates | | A/I | 06 | | `dateCreated` uses one ISO-8601 format. **Today:** iOS `…30.123Z`, Android `…30.123000` with no zone |
+| Promise rejection shape | ✔ | | 20, 31, 33 | | `error.code` = per-method constant (`START_ERROR`, `SEND_ERROR`, `SMART_REPLY_ERROR`, `FEEDBACK_ERROR`, …) and a non-empty `error.message`; unparseable server body in `error.userInfo.body` |
+| `onError` shape | ✔ | | 33, 42 | | `{error, code?, body?}`; `code` vocabulary and `body` presence must match (today iOS sends SDK case names as `code` and no `body`; Android sends `body` for `SDKSerializationException` and no `code`) |
+| Config round-trip | | A/I | 04 | | `setCustomConfig(await getConfig())` accepted; converter round-trip dict → ChatConfig → dict lossless for every key in `src/types/Config.ts` |
+| Same server config → same JS object | | | 03 | | Config fingerprint hash identical on iOS and Android |
+| **Customer regression** | ✔ (forwarding) | A/I (decode) | 36, 37, 38 | ✔ | `setCustomConfig({chatPanel:{header:{filters:{filterValues}}, settings:{startLanguage}}})` then headless `start()`: START is sent in `startLanguage` (welcome `response.language` = startLanguage) and `filterValues` are stamped on commands; opening the chat shows the filter selected. A later `setFilterValues(null)` falls back to the config values. Neither SDK applies these headlessly by itself (only their chat panels do), so **both wrappers must** |
+
+### TurboModule methods
+
+| Method | J | N | D | M | Expected (both platforms) |
+|---|---|---|---|---|---|
+| `initialize(domain)` | ✔ | | 01 | | Resolves the server config (same shape as `getConfig`); fires `onConfigReceived` |
+| `setCustomConfig(config)` | ✔ | A/I | 04, 37 | 38 | Resolves `null`; rejects `CONFIG_ERROR` on undecodable input; camelCase message keys accepted; applies globally (modal, ChatView, avatar, headless start) |
+| `getConfig()` | ✔ | A/I | 02, 03 | | Server config in camelCase; identical fingerprint on both |
+| `setLanguageCode(code)` | ✔ | | 36, 37 | | Sets `ChatBackend.languageCode` |
+| `setUserToken(t\|null)` | ✔ | | 34 | | `null` clears |
+| `setConversationId(id\|null)` | ✔ | | 24 | | Next `resume()` resumes that id |
+| `getConversationId()` | ✔ | | 08, 23 | | Equals `start().conversation.id`; `null` after `resetConversation()` |
+| `setCertificatePinningEnabled(b)` | ✔ | | 34 | | No throw |
+| `registerFont(name, resId)` | ✔ | | | ✔ | Android: font usable from `styling.fonts`; iOS: documented no-op |
+| `setCustomPayload(obj\|null)` | ✔ | A/I (JSON) | 34 | | Nested objects/arrays/numbers preserved; `null` clears |
+| `setFilterValues(arr\|null)` | ✔ | | 35, 38 | ✔ | Array overrides config filter values; `null` clears → config values apply again; `[]` is kept as empty (not `null`) |
+| `setReference(s)` | ✔ | | 34 | | No throw |
+| `setVanId(n)` | ✔ | | 43 | | No throw, integer |
+| `setSkill(s\|null)` | ✔ | | 34 | | `null` clears |
+| `setPollInterval(ms)` | ✔ | | 34 | | JS passes **milliseconds**; iOS converts to seconds (SDK `TimeInterval`), Android keeps ms |
+| `setClean`, `setAllowDeleteConversation`, `setAllowAutomaticResetConversationState` | ✔ | | 34 | | No throw |
+| `setMaxInputChars(n)` | ✔ | | 15 | | `clientTyping().maxLength` reflects it immediately |
+| `setPrivacyPolicyUrl(url)` | ✔ | | 34 | | No throw |
+| `setAcceptLanguageHeader(s\|null)` | ✔ | | 34 | | `null` clears |
+| `loginEvent(token)` | ✔ | | | ✔ | Resolves conversation (Android needs SDK ≥ 1.2.31) |
+| `start(options\|null)` | ✔ | | 05, 06, 07 | | `null` = defaults; `skipWelcomeMessage:true` → 0 elements; `filterValues` applied before START; `language` falls back to custom config `startLanguage` |
+| `stop()` | ✔ | | 27 | | Resolves |
+| `resume(options\|null)` | ✔ | | 24, 25, 26 | | Returns history (`responses[]`); `{conversationId}` resumes that conversation; `skipWelcomeMessage` honoured |
+| `delete()` | ✔ | | 28 | | Resolves |
+| `resetConversation()` | ✔ | | 23 | | Clears conversation id, user token, reference, last response (`resetConversationState`) |
+| `sendMessage(text)` | ✔ | | 09 | | Bot response with elements |
+| `actionButton(id)` | ✔ | | 10 | | Resolves next response |
+| `urlButton(id)` | ✔ | | 11 | | Resolves `null`/`undefined` |
+| `triggerAction(id)` | ✔ | | 12 | | Resolves |
+| `sendSmartReply(v)` / `sendHumanChatMessage(v)` | ✔ | | 33 | ✔ | Outside human chat: rejects with code + message (same on both) |
+| `clientTyping(v)` | ✔ | | 13, 14, 15 | | Resolves exactly `{length, maxLength}`; `{0,0}` when blocked. Known SDK-inherent difference: iOS counts grapheme clusters, Android UTF-16 units (step 14) |
+| `sendFeedback(id, n)` | ✔ | | 16–21 | | JS maps `positive`→1, `negative`→-1, `remove_positive`→0, `remove_negative`→-2 and rejects unknown strings; native maps 1/-1/0/-2 to the SDK enum and **rejects other numbers with `FEEDBACK_ERROR`** |
+| `sendConversationFeedback(r, t\|null)` | ✔ | | 22 | | Omitted/empty text → `null` |
+| `poll()` / `pollStop()` | ✔ | | 31, 32 | ✔ | `poll` outside human chat rejects with non-empty message + code; `pollStop` resolves |
+| `sendFiles(files, msg\|null)` | ✔ | | | ✔ | Android implemented; iOS rejects `NOT_IMPLEMENTED` (SDK upload API internal) — documented divergence |
+| `downloadConversation(t\|null)` | ✔ | | 30 | | Resolves `{download: string}` |
+| `getMessages()` | ✔ | | 29 | | Array of the conversation's messages, same element shape on both |
+| `openChatModal(cfg\|null)` | ✔ | | 38 | ✔ | Opens native chat with the given config, else the `setCustomConfig` one; closing it must not close the host screen |
+| `addListener` / `removeListeners` | ✔ | | 39–42 | | Present (required by `NativeEventEmitter`); no warnings |
+
+### Events
+
+| Event | J | N | D | M | Expected |
+|---|---|---|---|---|---|
+| `BoostAI:onMessageReceived` `{message}` | ✔ | A/I (converter) | 40 | | Fires for every API message, also headless |
+| `BoostAI:onConfigReceived` `{config}` | ✔ | A/I (converter) | 41 | | Fires on `initialize`/config refresh, same converter as `getConfig` |
+| `BoostAI:onBackendEvent` `{type, detail?}` | ✔ | | 42 | ✔ | `detail` forwarded as JSON (Android was dropping it before June) |
+| `BoostAI:onError` `{error, code?, body?}` | ✔ | | 33, 42 | | See rule above |
+| `BoostAI:onUIEvent` `{event, detail?}` | ✔ | | 38, 39 | ✔ | Fires on chat open/close and UI actions on both |
+
+### Views
+
+| Item | J | D | M | Expected |
+|---|---|---|---|---|
+| `BoostAIChatView` prop `isDialog` | ✔ | | ✔ | Android: dialog chrome; iOS: no equivalent (documented) |
+| `BoostAIChatView` `customConfig` prop | ✔ | | | Deprecated, never reaches native — use `setCustomConfig` |
+| Command `close` | ✔ | 44 | ✔ | Closes the chat only; **must not finish the host Activity / dismiss the RN view controller** |
+| Commands `showSettings` / `hideSettings` | ✔ | | ✔ | Open/close the menu |
+| Commands `showFeedback` / `hideFeedback` | ✔ | | ✔ | Open/close conversation feedback (iOS `hideFeedback` → `hideMenu`) |
+| `BoostAIAvatarView` prop `avatarImageResource` | ✔ | | ✔ | Android drawable/mipmap name; tap opens chat with the global config |
+| `BoostAIModalTouchable` | ✔ | | ✔ | Press → `onPress` then `openChatModal(customConfig ?? null)` |
+
+### Known bugs pinned by `it.failing` (JS layer)
+
+1. `sendFeedback(id, n)` forwards any number (e.g. `5`) and inherited keys (`'constructor'`) to
+   native instead of rejecting in JS — behaviour then depends on each platform (suite step 20).
+2. `useBoostAI({ customConfig: { … } })` with an inline object re-runs initialize + setCustomConfig
+   forever (identity-compared effect dependency + the hook's own state updates).
+3. `useBoostAIMessages` drops a message that arrives while the initial `getMessages()` is pending.
+
+### Type mismatches found by the native drafts (not covered by JS tests)
+
+* `SmartReply` in `src/types/Messages.ts` is `{replies?: {id,text}[]}`, but both native modules emit
+  `{va: [...], importantWords: {...}}`.
+* `Payload` has no `style`, but both modules forward `payload.style`.
+* `ConversationResult.id/reference` are typed required-and-nullable; both modules leave the keys out
+  when they are null.

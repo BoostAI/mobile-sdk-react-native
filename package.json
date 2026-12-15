@@ -25,6 +25,7 @@
   ],
   "scripts": {
     "test": "jest",
+    "test:types": "tsc -p src/__tests__/tsconfig.json",
     "typescript": "tsc --noEmit",
     "lint": "eslint \"**/*.{js,ts,tsx}\"",
     "prepare": "bob build"
@@ -52,12 +53,17 @@
   },
   "devDependencies": {
     "@react-native-community/eslint-config": "^3.0.0",
+    "@react-native/babel-preset": "0.83.1",
+    "@testing-library/react-native": "^13.3.3",
+    "@types/jest": "^29.5.14",
     "@types/react": "^19.2.7",
     "@types/react-native": "^0.73.0",
     "eslint": "^9.39.2",
+    "jest": "^29.7.0",
     "react": "19.2.3",
     "react-native": "0.83.1",
     "react-native-builder-bob": "^0.20.0",
+    "react-test-renderer": "19.2.3",
     "typescript": "^5.9.3"
   },
   "codegenConfig": {
