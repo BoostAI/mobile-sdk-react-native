@@ -17,6 +17,7 @@ import {
     TextInput,
     TouchableOpacity,
     View,
+    Modal, // Android QA
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -26,11 +27,12 @@ import {
     BoostAIAvatarView,
 } from '@boostai/mobile-sdk-react-native';
 import type { BoostAIChatViewRef } from '@boostai/mobile-sdk-react-native';
+import ParitySuite from './ParitySuite';
 
 const DOMAIN = 'sdk.boost.ai';
 const LANGUAGE = 'en-US';
 
-type Tab = 'bench' | 'fullscreen' | 'avatar';
+type Tab = 'bench' | 'fullscreen' | 'avatar' | 'parity' | 'androidqa';
 
 type LogLevel = 'info' | 'ok' | 'err' | 'event';
 interface LogEntry {
@@ -153,7 +155,7 @@ function App(): React.JSX.Element {
             </View>
 
             <View style={styles.tabBar}>
-                {(['bench', 'fullscreen', 'avatar'] as Tab[]).map((t) => (
+                {(['bench', 'fullscreen', 'avatar', 'parity', 'androidqa'] as Tab[]).map((t) => (
                     <TouchableOpacity
                         key={t}
                         style={[styles.tab, activeTab === t && styles.tabActive]}
@@ -292,6 +294,15 @@ function App(): React.JSX.Element {
                             <Btn label="openChatModal" onPress={() => run('openChatModal', () => BoostAI.openChatModal())} />
                         </Section>
 
+                        {/* ---- iOS parity checks (SDK 1.3) — usable on both platforms ---- */}
+                        <Section title="Parity checks (iOS)">
+                            <Btn label="resume({conversationId: current})" onPress={() => run('resume(conversationId)', async () => BoostAI.resume({ conversationId: (await BoostAI.getConversationId()) ?? undefined }))} />
+                            <Btn label="setFilterValues(null)" onPress={() => run('setFilterValues(null)', () => BoostAI.setFilterValues(null))} />
+                            <Btn label="setCustomConfig(await getConfig())" onPress={() => run('config round-trip', async () => BoostAI.setCustomConfig(await BoostAI.getConfig()))} />
+                            <Btn label="customConfig filterValues+startLanguage → start" onPress={() => run('customConfig start', async () => { await BoostAI.setCustomConfig({ chatPanel: { header: { filters: { filterValues: ['stian'] } }, settings: { startLanguage: 'no-NO' } } }); return BoostAI.start(); })} />
+                        </Section>
+                        {/* ---- end iOS parity checks ---- */}
+
                         <View style={styles.scrollPad} />
                     </ScrollView>
 
@@ -362,6 +373,9 @@ function App(): React.JSX.Element {
                     />
                 </View>
             )}
+
+            {activeTab === 'parity' && <ParitySuite />}
+            {activeTab === 'androidqa' && <AndroidQA />}
         </SafeAreaView>
     );
 }
@@ -528,6 +542,107 @@ const styles = StyleSheet.create({
     },
     fabText: { fontSize: 28 },
 });
+
+// ==================== Android QA (Android wrapper validation) ====================
+// Manual, tap-to-run checks for the Android native layer. Results go to the on-screen list and to
+// logcat (tag ReactNativeJS, prefix [AndroidQA]). Nothing here runs automatically.
+const QA_FILE = 'file:///data/data/com.rnboostaiexample/files/qa.txt';
+const QA_MARKETS = {
+    se: { filterValues: ['qa-se'], startLanguage: 'sv-SE' },
+    no: { filterValues: ['qa-no'], startLanguage: 'no-NO' },
+};
+
+function AndroidQA(): React.JSX.Element {
+    const [lines, setLines] = useState<string[]>([]);
+    const [chatViews, setChatViews] = useState(0);
+    const [modalChat, setModalChat] = useState(false);
+    const [avatar, setAvatar] = useState<string | null>(null);
+    const refs = [useRef<BoostAIChatViewRef>(null), useRef<BoostAIChatViewRef>(null)];
+
+    const qa = useCallback((text: string) => {
+        console.log(`[AndroidQA] ${text}`);
+        setLines((prev) => [...prev.slice(-40), text]);
+    }, []);
+    const show = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v)?.slice(0, 400));
+    const run = async (label: string, fn: () => unknown) => {
+        try {
+            qa(`✓ ${label} → ${show(await fn())}`);
+        } catch (e: any) {
+            qa(`✗ ${label} → ${e?.code ?? ''} ${e?.message} ${e?.userInfo ? show(e.userInfo) : ''}`);
+        }
+    };
+
+    useEffect(() => {
+        const subs = [
+            BoostAI.addUIEventListener((e) => qa(`ui ${e.event} detail=${show(e.detail)}`)),
+            BoostAI.addErrorListener((e) => qa(`onError ${show(e)}`)),
+            BoostAI.addBackendEventListener((e) => qa(`backend ${e.type} detail=${show(e.detail)}`)),
+        ];
+        return () => subs.forEach((s) => s.remove());
+    }, [qa]);
+
+    const lastBotResponseId = async () => {
+        const msgs = await BoostAI.getMessages();
+        const ids = msgs.flatMap((m) => [m.response, ...(m.responses ?? [])])
+            .filter((r) => r && r.source === 'bot' && r.id).map((r) => r!.id as string);
+        if (!ids.length) throw new Error('no bot response yet — start a conversation first');
+        return ids[ids.length - 1];
+    };
+    const market = async (key: keyof typeof QA_MARKETS) => {
+        const m = QA_MARKETS[key];
+        const config = { chatPanel: { header: { filters: { filterValues: m.filterValues } }, settings: { startLanguage: m.startLanguage } } };
+        BoostAI.setFilterValues(null);
+        await BoostAI.setCustomConfig(config);
+        BoostAI.resetConversation();
+        BoostAI.openChatModal(config);
+        return config;
+    };
+    const B = ({ label, fn }: { label: string; fn: () => unknown }) => (
+        <TouchableOpacity style={styles.cmdBtn} onPress={() => run(label, fn)}>
+            <Text style={styles.cmdBtnText}>{label}</Text>
+        </TouchableOpacity>
+    );
+
+    return (
+        <View style={styles.fill}>
+            <View style={styles.cmdBar}>
+                <B label="chatViews 0" fn={() => setChatViews(0)} />
+                <B label="chatViews 1" fn={() => setChatViews(1)} />
+                <B label="chatViews 2" fn={() => setChatViews(2)} />
+                <B label="close #1" fn={() => refs[0].current?.close()} />
+                <B label="showSettings #2" fn={() => refs[1].current?.showSettings()} />
+                <B label="RN Modal chat" fn={() => setModalChat(true)} />
+                <B label="avatar on/swap/off" fn={() => setAvatar((a) => (a === null ? 'ic_launcher' : a === 'ic_launcher' ? 'ic_launcher_round' : null))} />
+                <B label="setCustomConfig(nulls)" fn={() => BoostAI.setCustomConfig({ chatPanel: { header: { title: null, hideMenuButton: null }, styling: { primaryColor: '#2E7D32', hideAvatar: null }, settings: { fileExpirationSeconds: null, startLanguage: null } } } as any)} />
+                <B label="openChatModal(nulls)" fn={() => BoostAI.openChatModal({ chatPanel: { header: { title: 'QA nulls' }, styling: { primaryColor: '#2E7D32', hideAvatar: null }, settings: { startTriggerActionId: null } } } as any)} />
+                <B label="openChatModal(invalid)" fn={() => BoostAI.openChatModal({ chatPanel: { settings: { fileExpirationSeconds: 'abc' } } } as any)} />
+                <B label="market SE" fn={() => market('se')} />
+                <B label="market NO" fn={() => market('no')} />
+                <B label="feedback 1,-1,0,-2,5" fn={async () => { const id = await lastBotResponseId(); for (const v of [1, -1, 0, -2, 5]) { await run(`sendFeedback(${id}, ${v})`, () => BoostAI.sendFeedback(id, v).then(() => 'ok')); } return id; }} />
+                <B label="start(customPayload nums)" fn={() => BoostAI.start({ customPayload: { int: 5, neg: -3, big: 12345678901, frac: 1.5, nested: { list: [1, 2.5] } } }).then((r) => r.conversation?.id)} />
+                <B label="urlButton(first ext link)" fn={async () => { const msgs = await BoostAI.getMessages(); const link = msgs.flatMap((m) => [m.response, ...(m.responses ?? [])]).flatMap((r) => r?.elements ?? []).flatMap((e) => e.payload.links ?? []).find((l) => l.type === 'external_link'); if (!link) throw new Error('no external link in conversation'); return BoostAI.urlButton(link.id).then(() => `resolved for ${link.id}`); }} />
+                <B label="initialize(other)→convId" fn={async () => { const before = await BoostAI.getConversationId(); try { await BoostAI.initialize('example.invalid'); } catch (e: any) { qa(`initialize(example.invalid) rejected: ${e?.message}`); } const after = await BoostAI.getConversationId(); await BoostAI.initialize(DOMAIN); return { before, after }; }} />
+                <B label="sendFiles(2, same name)" fn={() => BoostAI.sendFiles([{ uri: QA_FILE, name: 'dir/qa.txt' }, { uri: QA_FILE, name: 'dir/qa.txt' }], 'qa files').then((r) => r.conversation?.id)} />
+                <B label="clear" fn={() => setLines([])} />
+            </View>
+            {chatViews > 0 && <BoostAIChatView ref={refs[0]} style={styles.fill} />}
+            {chatViews > 1 && <BoostAIChatView ref={refs[1]} style={styles.fill} />}
+            {avatar !== null && <BoostAIAvatarView avatarImageResource={avatar} style={{ height: 120 }} />}
+            <Modal visible={modalChat} animationType="slide" onRequestClose={() => setModalChat(false)}>
+                <View style={styles.cmdBar}>
+                    <B label="close RN Modal" fn={() => setModalChat(false)} />
+                </View>
+                <BoostAIChatView style={styles.fill} />
+            </Modal>
+            <ScrollView style={{ maxHeight: chatViews > 0 ? 120 : undefined }}>
+                {lines.map((l, i) => (
+                    <Text key={i} style={[styles.logLine, styles.logEvent]}>{l}</Text>
+                ))}
+            </ScrollView>
+        </View>
+    );
+}
+// ==================== end Android QA ====================
 
 export default function AppWithSafeArea(): React.JSX.Element {
     return (
