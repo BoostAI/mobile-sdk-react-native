@@ -16,7 +16,18 @@ React Native wrapper for Boost.ai SDK.
 npm install @boostai/mobile-sdk-react-native
 ```
 
-**Requirements:** React Native 0.70.0 or higher
+**Requirements:** React Native ≥ 0.76 with the New Architecture enabled (tested with 0.83).
+
+### iOS requirements
+
+- iOS deployment target **≥ 15.1**.
+- The wrapper depends on the Boost.ai iOS SDK `BoostAI ~> 1.3`. CocoaPods Trunk became read-only on
+  2 December 2026, so the newest `BoostAI` published there is 1.3.4. To use a newer SDK release, pin it to
+  the git tag in your `ios/Podfile` (inside your app target):
+
+```ruby
+pod 'BoostAI', :git => 'https://github.com/BoostAI/mobile-sdk-ios.git', :tag => '1.3.5'
+```
 
 ### Android requirements
 
@@ -91,6 +102,27 @@ function ChatButton() {
 }
 ```
 
+### Per-market filter values and language
+
+Filter values and the start language can be set through the custom config. They apply to the native
+chat panels and to a headless `BoostAI.start()`/`resume()` on both platforms:
+
+```tsx
+await BoostAI.setCustomConfig({
+  chatPanel: {
+    header: { filters: { filterValues: ['se'] } },
+    settings: { startLanguage: 'sv-SE' },
+  },
+});
+BoostAI.openChatModal();
+```
+
+Calling `setCustomConfig` again with other filter values (e.g. when the user switches market) applies
+the new values. Values set explicitly with `BoostAI.setFilterValues(values)` (or
+`start({ filterValues })`) take precedence over the config until you call `BoostAI.setFilterValues(null)`.
+`startLanguage` is used when a conversation starts or resumes; call `BoostAI.resetConversation()` first
+to switch the language of a conversation that is already in progress.
+
 ### Hooks
 
 **useBoostAI** - Initialize SDK and control conversations:
@@ -126,9 +158,10 @@ BoostAI.getMessages()
 
 ### Components
 
-**BoostAIChatView** - Embedded chat view
+**BoostAIChatView** - Embedded chat view. It uses the config set with `BoostAI.setCustomConfig()`
+(call it before mounting the view); mount one embedded chat at a time.
 ```tsx
-<BoostAIChatView style={{ flex: 1 }} customConfig={config} />
+<BoostAIChatView style={{ flex: 1 }} />
 ```
 
 **BoostAIModalTouchable** - Modal trigger wrapper
@@ -162,10 +195,16 @@ const config: ChatConfig = {
 
 Available events: `chatPanelOpened`, `chatPanelClosed`, `messageSent`, `conversationDeleted`, `actionLinkClicked`, and more.
 
+## Platform differences
+
+- `sendFiles` is Android-only: the iOS SDK does not expose its file upload (rejects with `NOT_IMPLEMENTED`).
+- `isDialog` (ChatView) and `registerFont` are Android-only; on iOS fonts come from the chat config.
+- `clientTyping().length` follows the native SDK: grapheme count on iOS, UTF-16 code units on Android.
+
 ## License
 
 GPL-3.0
 
 ---
 
-**Repository:** https://github.com/Grensesnitt/boostai-mobile-sdk-react-native
+**Repository:** https://github.com/BoostAI/mobile-sdk-react-native
