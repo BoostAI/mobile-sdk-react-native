@@ -207,8 +207,10 @@ describe('sendFeedback', () => {
   // handles it differently (reject vs. silently mapped). Remove `.failing` once the wrapper rejects
   // these like it rejects unknown strings.
   it('rejects numeric codes outside {1,-1,0,-2} and inherited keys without calling native', async () => {
-    await expect(BoostAI.sendFeedback('resp-1', 5)).rejects.toThrow();
-    await expect(BoostAI.sendFeedback('resp-1', 'constructor' as FeedbackValue)).rejects.toThrow();
+    await expect(BoostAI.sendFeedback('resp-1', 5)).rejects.toMatchObject({ code: 'FEEDBACK_ERROR' });
+    await expect(BoostAI.sendFeedback('resp-1', 'constructor' as FeedbackValue)).rejects.toMatchObject({
+      code: 'FEEDBACK_ERROR',
+    });
     expect(nativeBoostAI.sendFeedback).not.toHaveBeenCalled();
   });
 });

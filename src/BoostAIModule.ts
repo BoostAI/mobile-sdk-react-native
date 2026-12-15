@@ -357,7 +357,12 @@ class BoostAIModuleClass {
           ? FEEDBACK_VALUE_CODES[value]
           : undefined;
     if (numeric === undefined || !VALID_FEEDBACK_CODES.has(numeric)) {
-      return Promise.reject(new Error(`Invalid feedback value: ${String(value)}`));
+      // Same shape as the native rejection (`code: 'FEEDBACK_ERROR'`) so callers can handle both alike.
+      const error = Object.assign(
+        new Error(`Invalid feedback value: ${String(value)} (expected 1, -1, 0 or -2)`),
+        { code: 'FEEDBACK_ERROR' }
+      );
+      return Promise.reject(error);
     }
     return BoostAIModuleNative.sendFeedback(id, numeric);
   }
