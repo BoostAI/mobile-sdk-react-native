@@ -17,6 +17,10 @@ end
 target 'RNBoostAIExample' do
   config = use_native_modules!
 
+  # CocoaPods Trunk is read-only (last published BoostAI there is 1.3.4), so newer SDK releases
+  # are consumed straight from the git tag.
+  pod 'BoostAI', :git => 'https://github.com/BoostAI/mobile-sdk-ios.git', :tag => '1.3.5'
+
   use_react_native!(
     :path => config[:reactNativePath],
     # An absolute path to your application root.

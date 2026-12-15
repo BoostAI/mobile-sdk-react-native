@@ -6,10 +6,12 @@
 //
 
 #import <React/RCTBridgeModule.h>
+#import <React/RCTEventEmitter.h>
 #import <React/RCTViewManager.h>
 
-// Main Module
-@interface RCT_EXTERN_REMAP_MODULE(BoostAI, RNBoostAIModule, NSObject)
+// Main Module. Subclasses RCTEventEmitter, which also exports the spec's
+// `addListener:` / `removeListeners:` (required by NativeEventEmitter).
+@interface RCT_EXTERN_REMAP_MODULE(BoostAI, RNBoostAIModule, RCTEventEmitter)
 
 // Initialization & Configuration
 RCT_EXTERN_METHOD(initialize:(NSString *)domain

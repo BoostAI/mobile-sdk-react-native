@@ -44,6 +44,8 @@ class RNBoostAIConfigConverter {
     /// Decode a JS config dict into a `ChatConfig`. The SDK's `Messages` decodes from dot-separated
     /// keys while JS sends camelCase, so the `messages` sub-dicts are rewritten before decoding
     /// (chatPanel/styling/settings already use camelCase CodingKeys and decode as-is).
+    /// Invalid colours are dropped with a warning instead of failing the whole config.
+    /// `styling.fonts` is not decodable by the SDK (UIFont is set programmatically only) and is ignored.
     static func chatConfig(from dict: [String: Any]) throws -> ChatConfig {
         var normalized = dict
         if let messages = dict["messages"] as? [String: Any] {
@@ -61,8 +63,52 @@ class RNBoostAIConfigConverter {
             }
             normalized["messages"] = fixedMessages
         }
+        if let chatPanel = normalized["chatPanel"] as? [String: Any] {
+            normalized["chatPanel"] = dropInvalidColors(chatPanel, path: "chatPanel")
+        }
+
         let data = try JSONSerialization.data(withJSONObject: normalized)
-        return try JSONDecoder().decode(ChatConfig.self, from: data)
+        var config = try JSONDecoder().decode(ChatConfig.self, from: data)
+
+        // `chatServiceUnavailable` and `retry` have no CodingKeys in the SDK's `Messages`, but the
+        // properties are mutable, so apply them after decoding to keep the round-trip lossless.
+        if let messages = dict["messages"] as? [String: Any] {
+            for (lang, value) in messages {
+                guard let langDict = value as? [String: Any],
+                      var decoded = config.messages?.languages[lang] else { continue }
+                if let text = langDict["chatServiceUnavailable"] as? String {
+                    decoded.chatServiceUnavailable = text
+                }
+                if let text = langDict["retry"] as? String {
+                    decoded.retry = text
+                }
+                config.messages?.languages[lang] = decoded
+            }
+        }
+        return config
+    }
+
+    private static let colorPattern = try! NSRegularExpression(pattern: "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
+
+    private static func isValidColor(_ value: Any) -> Bool {
+        guard let string = value as? String else { return false }
+        return colorPattern.firstMatch(in: string, range: NSRange(string.startIndex..., in: string)) != nil
+    }
+
+    /// Recursively remove `*Color` entries that the SDK's parser can't read (`#RRGGBB` / `#RRGGBBAA`).
+    private static func dropInvalidColors(_ dict: [String: Any], path: String) -> [String: Any] {
+        var result: [String: Any] = [:]
+        for (key, value) in dict {
+            if let nested = value as? [String: Any] {
+                result[key] = dropInvalidColors(nested, path: "\(path).\(key)")
+            } else if key.hasSuffix("Color") && !(value is NSNull) && !isValidColor(value) {
+                NSLog("[BoostAI] Ignoring invalid colour %@ = %@ (expected #RRGGBB or #RRGGBBAA)",
+                      "\(path).\(key)", String(describing: value))
+            } else {
+                result[key] = value
+            }
+        }
+        return result
     }
 
     static func configToDictionary(_ config: ChatConfig?) -> [String: Any] {
@@ -138,6 +184,16 @@ class RNBoostAIConfigConverter {
     private static func headerToDictionary(_ header: Header) -> [String: Any] {
         var dict: [String: Any] = [:]
 
+        if let filters = header.filters {
+            var filtersDict: [String: Any] = [:]
+            if let filterValues = filters.filterValues {
+                filtersDict["filterValues"] = filterValues
+            }
+            if let options = filters.options {
+                filtersDict["options"] = options.map { ["id": $0.id, "title": $0.title, "values": $0.values] as [String: Any] }
+            }
+            dict["filters"] = filtersDict
+        }
         if let title = header.title {
             dict["title"] = title
         }
@@ -151,43 +207,48 @@ class RNBoostAIConfigConverter {
         return dict
     }
 
+    /// Fonts and `panelScrollbarStyle` are not representable in the JSON config (the SDK sets them
+    /// programmatically only), so they are not read back.
     private static func stylingToDictionary(_ styling: Styling) -> [String: Any] {
         var dict: [String: Any] = [:]
 
-        if let primaryColor = styling.primaryColor {
-            dict["primaryColor"] = colorToHex(primaryColor)
+        if let pace = styling.pace {
+            dict["pace"] = pace.rawValue
         }
-        if let contrastColor = styling.contrastColor {
-            dict["contrastColor"] = colorToHex(contrastColor)
+        if let avatarShape = styling.avatarShape {
+            dict["avatarShape"] = avatarShape.rawValue
         }
-        if let bgColor = styling.panelBackgroundColor {
-            dict["panelBackgroundColor"] = colorToHex(bgColor)
+        if let hideAvatar = styling.hideAvatar {
+            dict["hideAvatar"] = hideAvatar
         }
+        putColor(&dict, "primaryColor", styling.primaryColor)
+        putColor(&dict, "contrastColor", styling.contrastColor)
+        putColor(&dict, "panelBackgroundColor", styling.panelBackgroundColor)
+        putColor(&dict, "secureChatBannerBackgroundColor", styling.secureChatBannerBackgroundColor)
+        putColor(&dict, "secureChatBannerTextColor", styling.secureChatBannerTextColor)
+        // iOS-only (not in the Android SDK); still round-trips through setCustomConfig on iOS.
+        putColor(&dict, "secureChatBannerShadowColor", styling.secureChatBannerShadowColor)
 
         if let chatBubbles = styling.chatBubbles {
-            var bubblesDict: [String: Any] = [:]
-            if let userBg = chatBubbles.userBackgroundColor {
-                bubblesDict["userBackgroundColor"] = colorToHex(userBg)
-            }
-            if let userText = chatBubbles.userTextColor {
-                bubblesDict["userTextColor"] = colorToHex(userText)
-            }
-            if let vaBg = chatBubbles.vaBackgroundColor {
-                bubblesDict["vaBackgroundColor"] = colorToHex(vaBg)
-            }
-            if let vaText = chatBubbles.vaTextColor {
-                bubblesDict["vaTextColor"] = colorToHex(vaText)
-            }
-            dict["chatBubbles"] = bubblesDict
+            var bubbles: [String: Any] = [:]
+            putColor(&bubbles, "userBackgroundColor", chatBubbles.userBackgroundColor)
+            putColor(&bubbles, "userTextColor", chatBubbles.userTextColor)
+            putColor(&bubbles, "vaBackgroundColor", chatBubbles.vaBackgroundColor)
+            putColor(&bubbles, "vaTextColor", chatBubbles.vaTextColor)
+            putColor(&bubbles, "typingDotColor", chatBubbles.typingDotColor)
+            putColor(&bubbles, "typingBackgroundColor", chatBubbles.typingBackgroundColor)
+            dict["chatBubbles"] = bubbles
         }
 
         if let buttons = styling.buttons {
             var buttonsDict: [String: Any] = [:]
-            if let bg = buttons.backgroundColor {
-                buttonsDict["backgroundColor"] = colorToHex(bg)
+            putColor(&buttonsDict, "backgroundColor", buttons.backgroundColor)
+            putColor(&buttonsDict, "textColor", buttons.textColor)
+            if let multiline = buttons.multiline {
+                buttonsDict["multiline"] = multiline
             }
-            if let text = buttons.textColor {
-                buttonsDict["textColor"] = colorToHex(text)
+            if let variant = buttons.variant {
+                buttonsDict["variant"] = variant.rawValue
             }
             dict["buttons"] = buttonsDict
         }
@@ -197,16 +258,30 @@ class RNBoostAIConfigConverter {
             if let hide = composer.hide {
                 composerDict["hide"] = hide
             }
-            if let sendBtn = composer.sendButtonColor {
-                composerDict["sendButtonColor"] = colorToHex(sendBtn)
-            }
-            if let textareaBg = composer.textareaBackgroundColor {
-                composerDict["textareaBackgroundColor"] = colorToHex(textareaBg)
-            }
-            if let textareaText = composer.textareaTextColor {
-                composerDict["textareaTextColor"] = colorToHex(textareaText)
-            }
+            putColor(&composerDict, "composeLengthColor", composer.composeLengthColor)
+            putColor(&composerDict, "fileUploadButtonColor", composer.fileUploadButtonColor)
+            putColor(&composerDict, "frameBackgroundColor", composer.frameBackgroundColor)
+            putColor(&composerDict, "sendButtonColor", composer.sendButtonColor)
+            putColor(&composerDict, "sendButtonDisabledColor", composer.sendButtonDisabledColor)
+            putColor(&composerDict, "textareaFocusBorderColor", composer.textareaFocusBorderColor)
+            putColor(&composerDict, "textareaFocusOutlineColor", composer.textareaFocusOutlineColor)
+            putColor(&composerDict, "textareaBorderColor", composer.textareaBorderColor)
+            putColor(&composerDict, "textareaBackgroundColor", composer.textareaBackgroundColor)
+            putColor(&composerDict, "textareaTextColor", composer.textareaTextColor)
+            putColor(&composerDict, "textareaPlaceholderTextColor", composer.textareaPlaceholderTextColor)
+            putColor(&composerDict, "topBorderColor", composer.topBorderColor)
+            putColor(&composerDict, "topBorderFocusColor", composer.topBorderFocusColor)
             dict["composer"] = composerDict
+        }
+
+        if let messageFeedback = styling.messageFeedback {
+            var feedbackDict: [String: Any] = [:]
+            if let hide = messageFeedback.hide {
+                feedbackDict["hide"] = hide
+            }
+            putColor(&feedbackDict, "outlineColor", messageFeedback.outlineColor)
+            putColor(&feedbackDict, "selectedColor", messageFeedback.selectedColor)
+            dict["messageFeedback"] = feedbackDict
         }
 
         return dict
@@ -215,64 +290,58 @@ class RNBoostAIConfigConverter {
     private static func settingsToDictionary(_ settings: Settings) -> [String: Any] {
         var dict: [String: Any] = [:]
 
-        if let conversationId = settings.conversationId {
-            dict["conversationId"] = conversationId
+        func put(_ key: String, _ value: Any?) {
+            if let value = value {
+                dict[key] = value
+            }
         }
-        if let userToken = settings.userToken {
-            dict["userToken"] = userToken
-        }
-        if let startLanguage = settings.startLanguage {
-            dict["startLanguage"] = startLanguage
-        }
-        if let skill = settings.skill {
-            dict["skill"] = skill
-        }
-        if let url = settings.fileUploadServiceEndpointUrl {
-            dict["fileUploadServiceEndpointUrl"] = url
-        }
-        if let seconds = settings.fileExpirationSeconds {
-            dict["fileExpirationSeconds"] = seconds
-        }
-        if let remember = settings.rememberConversation {
-            dict["rememberConversation"] = remember
-        }
-        if let duration = settings.rememberConversationExpirationDuration {
-            dict["rememberConversationExpirationDuration"] = duration
-        }
-        if let requestFeedback = settings.requestFeedback {
-            dict["requestFeedback"] = requestFeedback
-        }
-        if let startTriggerActionId = settings.startTriggerActionId {
-            dict["startTriggerActionId"] = startTriggerActionId
-        }
-        if let triggerActionOnResume = settings.triggerActionOnResume {
-            dict["triggerActionOnResume"] = triggerActionOnResume
-        }
-        if let skipWelcomeMessage = settings.skipWelcomeMessage {
-            dict["skipWelcomeMessage"] = skipWelcomeMessage
-        }
-        if let aiLabel = settings.aiGeneratedContentLabelEnabled {
-            dict["aiGeneratedContentLabelEnabled"] = aiLabel
-        }
-        if let customPayload = settings.customPayload {
-            dict["customPayload"] = customPayload.value
-        }
+
+        put("authStartTriggerActionId", settings.authStartTriggerActionId)
+        put("contextTopicIntentId", settings.contextTopicIntentId)
+        put("conversationId", settings.conversationId)
+        put("customPayload", settings.customPayload.map { RNBoostAIMessageConverter.jsonSafe($0) })
+        put("fileUploadServiceEndpointUrl", settings.fileUploadServiceEndpointUrl)
+        put("fileExpirationSeconds", settings.fileExpirationSeconds)
+        put("messageFeedbackOnFirstAction", settings.messageFeedbackOnFirstAction)
+        put("rememberConversation", settings.rememberConversation)
+        put("rememberConversationExpirationDuration", settings.rememberConversationExpirationDuration)
+        put("removeRememberedConversationOnChatPanelClose", settings.removeRememberedConversationOnChatPanelClose)
+        put("requestFeedback", settings.requestFeedback)
+        put("showLinkClickAsChatBubble", settings.showLinkClickAsChatBubble)
+        put("skill", settings.skill)
+        put("startLanguage", settings.startLanguage)
+        put("startNewConversationOnResumeFailure", settings.startNewConversationOnResumeFailure)
+        put("startTriggerActionId", settings.startTriggerActionId)
+        put("triggerActionOnResume", settings.triggerActionOnResume)
+        put("userToken", settings.userToken)
+        put("skipWelcomeMessage", settings.skipWelcomeMessage)
+        put("aiGeneratedContentLabelEnabled", settings.aiGeneratedContentLabelEnabled)
 
         return dict
     }
 
-    private static func colorToHex(_ color: UIColor) -> String {
+    private static func putColor(_ dict: inout [String: Any], _ key: String, _ color: UIColor?) {
+        if let color = color {
+            dict[key] = colorToHex(color)
+        }
+    }
+
+    /// Hex in the format the SDK's config parser accepts: `#RRGGBB`, or `#RRGGBBAA` when the
+    /// color is not opaque (the SDK reads 8 digits as RGBA, unlike Android's ARGB).
+    static func colorToHex(_ color: UIColor) -> String {
         var r: CGFloat = 0
         var g: CGFloat = 0
         var b: CGFloat = 0
         var a: CGFloat = 0
-
         color.getRed(&r, green: &g, blue: &b, alpha: &a)
 
-        return String(format: "#%02X%02X%02X%02X",
-                     Int(a * 255),
-                     Int(r * 255),
-                     Int(g * 255),
-                     Int(b * 255))
+        func byte(_ component: CGFloat) -> Int {
+            return Int((min(max(component, 0), 1) * 255).rounded())
+        }
+
+        if byte(a) == 255 {
+            return String(format: "#%02X%02X%02X", byte(r), byte(g), byte(b))
+        }
+        return String(format: "#%02X%02X%02X%02X", byte(r), byte(g), byte(b), byte(a))
     }
 }

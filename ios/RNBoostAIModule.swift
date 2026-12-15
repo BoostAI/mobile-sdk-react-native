@@ -2,7 +2,7 @@
 //  RNBoostAIModule.swift
 //  BoostAI React Native
 //
-//  Main TurboModule implementation in Swift
+//  Native module (loaded through the TurboModule interop layer) wrapping the BoostAI iOS SDK.
 //
 
 import Foundation
@@ -10,139 +10,179 @@ import React
 import BoostAI
 
 @objc(RNBoostAIModule)
-class RNBoostAIModule: NSObject {
+class RNBoostAIModule: RCTEventEmitter {
 
-    @objc
-    static func moduleName() -> String {
-        return "BoostAI"
-    }
+    static let eventMessageReceived = "BoostAI:onMessageReceived"
+    static let eventConfigReceived = "BoostAI:onConfigReceived"
+    static let eventBackendEvent = "BoostAI:onBackendEvent"
+    static let eventError = "BoostAI:onError"
+    static let eventUIEvent = "BoostAI:onUIEvent"
 
-    @objc
-    static func requiresMainQueueSetup() -> Bool {
+    override static func requiresMainQueueSetup() -> Bool {
         return true
     }
 
-    private var bridge: RCTBridge?
-    private var observationTokens: [ObservationToken] = []
+    override func supportedEvents() -> [String]! {
+        return [
+            RNBoostAIModule.eventMessageReceived,
+            RNBoostAIModule.eventConfigReceived,
+            RNBoostAIModule.eventBackendEvent,
+            RNBoostAIModule.eventError,
+            RNBoostAIModule.eventUIEvent,
+        ]
+    }
 
     /// Custom config set from JS via `setCustomConfig`. iOS applies custom config per-view
     /// (ChatViewController / AgentAvatarView), so it is stored here and read by the view managers
     /// and `openChatModal`.
     static var sharedCustomConfig: ChatConfig?
 
-    @objc
-    func setBridge(_ bridge: RCTBridge) {
-        self.bridge = bridge
-        registerObservers()
+    /// Filter values set explicitly from JS (`setFilterValues` / `start({filterValues})`). They take
+    /// precedence over `chatPanel.header.filters.filterValues` from the custom config.
+    private static var explicitFilterValues: [String]?
+
+    /// Only touched on the main queue.
+    private var observationTokens: [ObservationToken] = []
+
+    // MARK: - Event emission
+    //
+    // RCTEventEmitter calls startObserving/stopObserving as JS `NativeEventEmitter` subscriptions
+    // come and go (via the inherited `addListener`/`removeListeners` exports), and stopObserving
+    // again from `invalidate` on reload. SDK observers are only registered while JS is listening.
+
+    override func startObserving() {
+        DispatchQueue.main.async { self.registerObservers() }
     }
 
-    override init() {
-        super.init()
+    override func stopObserving() {
+        DispatchQueue.main.async { self.cancelObservers() }
     }
-
-    deinit {
-        // Clean up observers
-        for token in observationTokens {
-            token.cancel()
-        }
-    }
-
-    // MARK: - Observer Registration
 
     private func registerObservers() {
-        // Message Observer
-        let messageToken = ChatBackend.shared.addMessageObserver(self) { [weak self] message, error in
-            self?.handleMessageReceived(message: message, error: error)
-        }
-        observationTokens.append(messageToken)
+        guard observationTokens.isEmpty else { return }
+        let backend = ChatBackend.shared
 
-        // Config Observer
-        let configToken = ChatBackend.shared.addConfigObserver(self) { [weak self] config, error in
-            self?.handleConfigReceived(config: config, error: error)
-        }
-        observationTokens.append(configToken)
+        observationTokens.append(backend.addMessageObserver(self) { [weak self] message, error in
+            if let error = error {
+                self?.emitError(error)
+            } else if let message = message {
+                self?.sendEvent(withName: RNBoostAIModule.eventMessageReceived,
+                                body: ["message": RNBoostAIMessageConverter.messageToDictionary(message)])
+            }
+        })
 
-        // Event Observer
-        let eventToken = ChatBackend.shared.addEventObserver(self) { [weak self] type, detail in
-            self?.handleBackendEvent(type: type, detail: detail)
-        }
-        observationTokens.append(eventToken)
+        observationTokens.append(backend.addConfigObserver(self) { [weak self] config, error in
+            if let error = error {
+                self?.emitError(error)
+            } else if let config = config {
+                self?.emitConfig(config)
+            }
+        })
 
-        // UI Event Observer (chat panel / menu / feedback / link events)
-        let uiEventToken = BoostUIEvents.shared.addEventObserver(self) { [weak self] event, detail in
-            self?.handleUIEvent(event: event, detail: detail)
-        }
-        observationTokens.append(uiEventToken)
+        // SDK 1.3 delivers `detail` already unwrapped ([String: Any], [Any], String, number, …).
+        observationTokens.append(backend.addEventObserver(self) { [weak self] type, detail in
+            var body: [String: Any] = ["type": type]
+            if let detail = detail {
+                body["detail"] = RNBoostAIMessageConverter.jsonSafe(detail)
+            }
+            self?.sendEvent(withName: RNBoostAIModule.eventBackendEvent, body: body)
+        })
+
+        observationTokens.append(BoostUIEvents.shared.addEventObserver(self) { [weak self] event, detail in
+            var body: [String: Any] = ["event": event.rawValue]
+            if let detail = detail {
+                body["detail"] = RNBoostAIMessageConverter.jsonSafe(detail)
+            }
+            self?.sendEvent(withName: RNBoostAIModule.eventUIEvent, body: body)
+        })
     }
 
-    private func handleUIEvent(event: BoostUIEvents.Event, detail: Any?) {
-        guard let bridge = bridge else { return }
-        var body: [String: Any] = ["event": event.rawValue]
-        switch detail {
-        case let value as String: body["detail"] = value
-        case let value as NSNumber: body["detail"] = value
-        case .some(let value): body["detail"] = String(describing: value)
-        case .none: break
-        }
-        bridge.eventDispatcher().sendDeviceEvent(withName: "BoostAI:onUIEvent", body: body)
+    private func cancelObservers() {
+        observationTokens.forEach { $0.cancel() }
+        observationTokens.removeAll()
     }
 
-    private func handleMessageReceived(message: APIMessage?, error: Error?) {
-        guard let bridge = bridge else { return }
-
-        if let error = error {
-            emitError(error: error)
-        } else if let message = message {
-            let messageDict = RNBoostAIMessageConverter.messageToDictionary(message)
-            bridge.eventDispatcher().sendDeviceEvent(withName: "BoostAI:onMessageReceived",
-                                                     body: ["message": messageDict])
-        }
+    private func emitConfig(_ config: ChatConfig) {
+        sendEvent(withName: RNBoostAIModule.eventConfigReceived,
+                  body: ["config": RNBoostAIConfigConverter.configToDictionary(config)])
     }
 
-    private func handleConfigReceived(config: ChatConfig?, error: Error?) {
-        guard let bridge = bridge else { return }
-
-        if let error = error {
-            emitError(error: error)
-        } else if let config = config {
-            let configDict = RNBoostAIConfigConverter.configToDictionary(config)
-            bridge.eventDispatcher().sendDeviceEvent(withName: "BoostAI:onConfigReceived",
-                                                     body: ["config": configDict])
-        }
+    /// SDK errors reach the observer without the command that caused them (that command's promise
+    /// is rejected with its own code), so they carry a generic code. The iOS SDK never exposes the
+    /// raw response body of a failed request, so `body` is never set on iOS.
+    private func emitError(_ error: Error) {
+        sendEvent(withName: RNBoostAIModule.eventError,
+                  body: ["error": RNBoostAIModule.message(for: error), "code": "BACKEND_ERROR"])
     }
 
-    private func handleBackendEvent(type: String, detail: Any?) {
-        guard let bridge = bridge else { return }
-
-        var eventDict: [String: Any] = ["type": type]
-        if let detail = detail {
-            eventDict["detail"] = detail
+    /// Human-readable message for an SDK/transport error. `SDKError.serverUnavailable` has no
+    /// description of its own.
+    static func message(for error: Error) -> String {
+        if let description = (error as? LocalizedError)?.errorDescription {
+            return description
         }
-        bridge.eventDispatcher().sendDeviceEvent(withName: "BoostAI:onBackendEvent", body: eventDict)
+        let nsError = error as NSError
+        if nsError.domain.hasSuffix("SDKError") {
+            return "Chat service is currently unavailable"
+        }
+        return error.localizedDescription
     }
 
-    private func emitError(error: Error) {
-        guard let bridge = bridge else { return }
-        bridge.eventDispatcher().sendDeviceEvent(withName: "BoostAI:onError",
-                                                 body: ["error": error.localizedDescription])
+    // MARK: - Promise helpers
+
+    /// Standard completion for SDK commands that answer with an `APIMessage`.
+    private func messageCompletion(_ code: String,
+                                   _ resolve: @escaping RCTPromiseResolveBlock,
+                                   _ reject: @escaping RCTPromiseRejectBlock) -> (APIMessage?, Error?) -> Void {
+        return { message, error in
+            if let error = error {
+                reject(code, RNBoostAIModule.message(for: error), error)
+            } else if let message = message {
+                resolve(RNBoostAIMessageConverter.messageToDictionary(message))
+            } else {
+                reject(code, "No response", nil)
+            }
+        }
     }
 
     // MARK: - Initialization & Configuration
 
     @objc
     func initialize(_ domain: String,
-                   resolve: @escaping RCTPromiseResolveBlock,
-                   reject: @escaping RCTPromiseRejectBlock) {
+                    resolve: @escaping RCTPromiseResolveBlock,
+                    reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            ChatBackend.shared.domain = domain
-            ChatBackend.shared.onReady { config, error in
-                if let error = error {
-                    reject("INIT_ERROR", error.localizedDescription, error)
-                } else if let config = config {
-                    let configDict = RNBoostAIConfigConverter.configToDictionary(config)
-                    resolve(configDict)
-                } else {
-                    reject("INIT_ERROR", "No config received", nil)
+            let backend = ChatBackend.shared
+            if backend.domain != domain {
+                // `onReady` returns any cached config without checking which domain it came from, and
+                // the conversation/VAN state belongs to the previous bot as well. Start clean.
+                if !backend.domain.isEmpty {
+                    backend.stopPolling()
+                    backend.resetConversationState()
+                    backend.config = nil
+                    backend.vanId = nil
+                    backend.chatStatus = .virtual_agent
+                    backend.poll = false
+                    backend.isBlocked = false
+                }
+                backend.domain = domain
+            }
+
+            let isFreshFetch = backend.config == nil
+            backend.onReady { config, error in
+                DispatchQueue.main.async {
+                    if let error = error {
+                        reject("INIT_ERROR", RNBoostAIModule.message(for: error), error)
+                    } else if let config = config {
+                        resolve(RNBoostAIConfigConverter.configToDictionary(config))
+                        // The iOS SDK only notifies config observers on VAN changes; Android also
+                        // publishes the initial fetch, so mirror that here.
+                        if isFreshFetch && !self.observationTokens.isEmpty {
+                            self.emitConfig(config)
+                        }
+                    } else {
+                        reject("INIT_ERROR", "No config received", nil)
+                    }
                 }
             }
         }
@@ -150,13 +190,23 @@ class RNBoostAIModule: NSObject {
 
     @objc
     func setCustomConfig(_ configDict: [String: Any],
-                        resolve: @escaping RCTPromiseResolveBlock,
-                        reject: @escaping RCTPromiseRejectBlock) {
+                         resolve: @escaping RCTPromiseResolveBlock,
+                         reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
             do {
-                // ChatConfig is Decodable; the converter handles the camelCase→dot message-key mapping.
                 let config = try RNBoostAIConfigConverter.chatConfig(from: configDict)
+                let previousFilterValues = RNBoostAIModule.sharedCustomConfig?.chatPanel?.header?.filters?.filterValues
                 RNBoostAIModule.sharedCustomConfig = config
+
+                // The SDK only copies config filter values into `ChatBackend.filterValues` while that
+                // is still nil, and `send()` then stamps them on every command. A second
+                // setCustomConfig with different filter values (e.g. switching market) would
+                // otherwise be ignored for the rest of the session. Apply the change here, unless JS
+                // pinned explicit values with setFilterValues.
+                let newFilterValues = config.chatPanel?.header?.filters?.filterValues
+                if RNBoostAIModule.explicitFilterValues == nil && newFilterValues != previousFilterValues {
+                    ChatBackend.shared.filterValues = newFilterValues
+                }
                 resolve(NSNull())
             } catch {
                 reject("CONFIG_ERROR", "Failed to parse custom config: \(error.localizedDescription)", error)
@@ -168,51 +218,34 @@ class RNBoostAIModule: NSObject {
     func getConfig(_ resolve: @escaping RCTPromiseResolveBlock,
                    reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            if let config = ChatBackend.shared.config {
-                let configDict = RNBoostAIConfigConverter.configToDictionary(config)
-                resolve(configDict)
-            } else {
-                resolve([:])
-            }
+            resolve(RNBoostAIConfigConverter.configToDictionary(ChatBackend.shared.config))
         }
     }
 
     @objc
     func setLanguageCode(_ languageCode: String) {
-        DispatchQueue.main.async {
-            ChatBackend.shared.languageCode = languageCode
-        }
+        DispatchQueue.main.async { ChatBackend.shared.languageCode = languageCode }
     }
 
     @objc
     func setUserToken(_ userToken: String?) {
-        DispatchQueue.main.async {
-            ChatBackend.shared.userToken = userToken
-        }
+        DispatchQueue.main.async { ChatBackend.shared.userToken = userToken }
     }
 
     @objc
     func setConversationId(_ conversationId: String?) {
-        DispatchQueue.main.async {
-            ChatBackend.shared.conversationId = conversationId
-        }
+        DispatchQueue.main.async { ChatBackend.shared.conversationId = conversationId }
     }
 
     @objc
     func getConversationId(_ resolve: @escaping RCTPromiseResolveBlock,
-                          reject: @escaping RCTPromiseRejectBlock) {
-        DispatchQueue.main.async {
-            resolve(ChatBackend.shared.conversationId)
-        }
+                           reject: @escaping RCTPromiseRejectBlock) {
+        DispatchQueue.main.async { resolve(ChatBackend.shared.conversationId) }
     }
 
     @objc
     func setCertificatePinningEnabled(_ enabled: Bool) {
-        DispatchQueue.main.async {
-            if #available(iOS 12, *) {
-                ChatBackend.shared.isCertificatePinningEnabled = enabled
-            }
-        }
+        DispatchQueue.main.async { ChatBackend.shared.isCertificatePinningEnabled = enabled }
     }
 
     @objc
@@ -225,13 +258,19 @@ class RNBoostAIModule: NSObject {
     @objc
     func setCustomPayload(_ payload: [String: Any]?) {
         DispatchQueue.main.async {
-            ChatBackend.shared.customPayload = payload != nil ? AnyCodable(payload) : nil
+            ChatBackend.shared.customPayload = payload.map { AnyCodable($0) }
         }
     }
 
+    /// `nil` removes the explicit override; the custom config's filter values (if any) apply again.
     @objc
-    func setFilterValues(_ values: [String]) {
-        DispatchQueue.main.async { ChatBackend.shared.filterValues = values }
+    func setFilterValues(_ values: [String]?) {
+        DispatchQueue.main.async { RNBoostAIModule.applyExplicitFilterValues(values) }
+    }
+
+    private static func applyExplicitFilterValues(_ values: [String]?) {
+        explicitFilterValues = values
+        ChatBackend.shared.filterValues = values ?? sharedCustomConfig?.chatPanel?.header?.filters?.filterValues
     }
 
     @objc
@@ -292,15 +331,8 @@ class RNBoostAIModule: NSObject {
                     resolve: @escaping RCTPromiseResolveBlock,
                     reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            ChatBackend.shared.loginEvent(userToken: userToken) { message, error in
-                if let error = error {
-                    reject("LOGIN_EVENT_ERROR", error.localizedDescription, error)
-                } else if let message = message {
-                    resolve(RNBoostAIMessageConverter.messageToDictionary(message))
-                } else {
-                    reject("LOGIN_EVENT_ERROR", "No response", nil)
-                }
-            }
+            ChatBackend.shared.loginEvent(userToken: userToken,
+                                          completion: self.messageCompletion("LOGIN_EVENT_ERROR", resolve, reject))
         }
     }
 
@@ -308,71 +340,60 @@ class RNBoostAIModule: NSObject {
 
     @objc
     func start(_ options: [String: Any]?,
-              resolve: @escaping RCTPromiseResolveBlock,
-              reject: @escaping RCTPromiseRejectBlock) {
+               resolve: @escaping RCTPromiseResolveBlock,
+               reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            ChatBackend.shared.start(message: self.buildCommandStart(options)) { message, error in
-                if let error = error {
-                    reject("START_ERROR", error.localizedDescription, error)
-                } else if let message = message {
-                    let messageDict = RNBoostAIMessageConverter.messageToDictionary(message)
-                    resolve(messageDict)
-                } else {
-                    reject("START_ERROR", "No response", nil)
-                }
+            let opt = options ?? [:]
+            // `send()` replaces a command's filter values with `ChatBackend.filterValues`, so they
+            // must be persisted on the backend (as Android does) rather than put on the command.
+            if opt.keys.contains("filterValues") {
+                RNBoostAIModule.applyExplicitFilterValues(opt["filterValues"] as? [String])
             }
+            ChatBackend.shared.start(message: self.buildCommandStart(opt),
+                                     completion: self.messageCompletion("START_ERROR", resolve, reject))
         }
     }
 
     @objc
     func stop(_ resolve: @escaping RCTPromiseResolveBlock,
-             reject: @escaping RCTPromiseRejectBlock) {
+              reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            ChatBackend.shared.stop(message: nil) { message, error in
-                if let error = error {
-                    reject("STOP_ERROR", error.localizedDescription, error)
-                } else if let message = message {
-                    let messageDict = RNBoostAIMessageConverter.messageToDictionary(message)
-                    resolve(messageDict)
-                } else {
-                    reject("STOP_ERROR", "No response", nil)
-                }
-            }
+            ChatBackend.shared.stop(message: nil, completion: self.messageCompletion("STOP_ERROR", resolve, reject))
         }
     }
 
     @objc
     func resume(_ options: [String: Any]?,
-               resolve: @escaping RCTPromiseResolveBlock,
-               reject: @escaping RCTPromiseRejectBlock) {
+                resolve: @escaping RCTPromiseResolveBlock,
+                reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            ChatBackend.shared.resume(message: nil) { message, error in
-                if let error = error {
-                    reject("RESUME_ERROR", error.localizedDescription, error)
-                } else if let message = message {
-                    let messageDict = RNBoostAIMessageConverter.messageToDictionary(message)
-                    resolve(messageDict)
-                } else {
-                    reject("RESUME_ERROR", "No response", nil)
-                }
-            }
+            let backend = ChatBackend.shared
+            let opt = options ?? [:]
+            // `CommandResume` has no public initializer and `ChatBackend.resume(message: nil)` sends
+            // no conversation_id, so build the command ourselves. This applies the same defaults as
+            // `ChatBackend.resume` plus the `clean` default `send()` only applies to CommandResume.
+            // The response goes through `send()` → `post()` exactly like the SDK's own RESUME
+            // (state update, message log, observers, emitEvent handling).
+            let command = RNBoostAIResumeCommand(
+                filterValues: backend.filterValues,
+                conversationId: opt["conversationId"] as? String ?? backend.conversationId,
+                userToken: opt["userToken"] as? String ?? backend.userToken,
+                language: opt["language"] as? String
+                    ?? RNBoostAIModule.sharedCustomConfig?.chatPanel?.settings?.startLanguage,
+                clean: backend.clean,
+                skill: opt["skill"] as? String ?? backend.skill,
+                skipWelcomeMessage: opt["skipWelcomeMessage"] as? Bool ?? false,
+                customPayload: RNBoostAIModule.anyCodable(opt["customPayload"]) ?? backend.customPayload
+            )
+            backend.send(command, completion: self.messageCompletion("RESUME_ERROR", resolve, reject))
         }
     }
 
     @objc
     func delete(_ resolve: @escaping RCTPromiseResolveBlock,
-               reject: @escaping RCTPromiseRejectBlock) {
+                reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            ChatBackend.shared.delete(message: nil) { message, error in
-                if let error = error {
-                    reject("DELETE_ERROR", error.localizedDescription, error)
-                } else if let message = message {
-                    let messageDict = RNBoostAIMessageConverter.messageToDictionary(message)
-                    resolve(messageDict)
-                } else {
-                    reject("DELETE_ERROR", "No response", nil)
-                }
-            }
+            ChatBackend.shared.delete(message: nil, completion: self.messageCompletion("DELETE_ERROR", resolve, reject))
         }
     }
 
@@ -384,76 +405,60 @@ class RNBoostAIModule: NSObject {
         }
     }
 
-    /// Build a `CommandStart` from the JS `start(options)` object, or nil when no options are given.
-    /// (Note: iOS `CommandResume` has no public initializer, so `resume` options are not supported.)
-    private func buildCommandStart(_ options: [String: Any]?) -> CommandStart? {
-        guard let opt = options, !opt.isEmpty else { return nil }
-        var customPayload: AnyCodable?
-        if let payload = opt["customPayload"] {
-            customPayload = AnyCodable(payload)
-        }
+    /// Build the START command from the JS options. `language` falls back to the custom config's
+    /// `settings.startLanguage` — the native chat panel sends that on START, so a headless `start()`
+    /// would otherwise begin the conversation in a different language than the panel would.
+    /// The SDK fills in userToken/skill/customPayload/language/clean/preferredClientLanguages.
+    private func buildCommandStart(_ opt: [String: Any]) -> CommandStart {
         return CommandStart(
             userToken: opt["userToken"] as? String,
-            language: opt["language"] as? String,
-            filterValues: opt["filterValues"] as? [String],
+            language: opt["language"] as? String
+                ?? RNBoostAIModule.sharedCustomConfig?.chatPanel?.settings?.startLanguage,
             contextTopicIntentId: opt["contextIntentId"] as? Int,
             triggerAction: opt["triggerAction"] as? Int,
             authTriggerAction: opt["authTriggerAction"] as? Int,
             skill: opt["skill"] as? String,
             clean: opt["clean"] as? Bool,
-            clientTimezone: nil,
-            customPayload: customPayload,
+            customPayload: RNBoostAIModule.anyCodable(opt["customPayload"]),
             preferredClientLanguages: opt["preferredClientLanguages"] as? [String],
             skipWelcomeMessage: opt["skipWelcomeMessage"] as? Bool
         )
+    }
+
+    /// JS `null` arrives as NSNull; treat it as "not set".
+    private static func anyCodable(_ value: Any?) -> AnyCodable? {
+        guard let value = value, !(value is NSNull) else { return nil }
+        return AnyCodable(value)
     }
 
     // MARK: - Messaging
 
     @objc
     func sendMessage(_ text: String,
-                    resolve: @escaping RCTPromiseResolveBlock,
-                    reject: @escaping RCTPromiseRejectBlock) {
+                     resolve: @escaping RCTPromiseResolveBlock,
+                     reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            ChatBackend.shared.message(value: text) { message, error in
-                if let error = error {
-                    reject("SEND_ERROR", error.localizedDescription, error)
-                } else if let message = message {
-                    let messageDict = RNBoostAIMessageConverter.messageToDictionary(message)
-                    resolve(messageDict)
-                } else {
-                    reject("SEND_ERROR", "No response", nil)
-                }
-            }
+            ChatBackend.shared.message(value: text, completion: self.messageCompletion("SEND_ERROR", resolve, reject))
         }
     }
 
     @objc
     func actionButton(_ buttonId: String,
-                     resolve: @escaping RCTPromiseResolveBlock,
-                     reject: @escaping RCTPromiseRejectBlock) {
+                      resolve: @escaping RCTPromiseResolveBlock,
+                      reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            ChatBackend.shared.actionButton(id: buttonId) { message, error in
-                if let error = error {
-                    reject("ACTION_ERROR", error.localizedDescription, error)
-                } else if let message = message {
-                    let messageDict = RNBoostAIMessageConverter.messageToDictionary(message)
-                    resolve(messageDict)
-                } else {
-                    reject("ACTION_ERROR", "No response", nil)
-                }
-            }
+            ChatBackend.shared.actionButton(id: buttonId, completion: self.messageCompletion("ACTION_ERROR", resolve, reject))
         }
     }
 
     @objc
     func urlButton(_ buttonId: String,
-                  resolve: @escaping RCTPromiseResolveBlock,
-                  reject: @escaping RCTPromiseRejectBlock) {
+                   resolve: @escaping RCTPromiseResolveBlock,
+                   reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            ChatBackend.shared.urlButton(id: buttonId) { message, error in
+            ChatBackend.shared.urlButton(id: buttonId) { _, error in
                 if let error = error {
-                    reject("ACTION_ERROR", error.localizedDescription, error)
+                    reject("URL_ERROR", RNBoostAIModule.message(for: error), error)
                 } else {
                     resolve(NSNull())
                 }
@@ -463,74 +468,40 @@ class RNBoostAIModule: NSObject {
 
     @objc
     func triggerAction(_ actionId: String,
-                      resolve: @escaping RCTPromiseResolveBlock,
-                      reject: @escaping RCTPromiseRejectBlock) {
+                       resolve: @escaping RCTPromiseResolveBlock,
+                       reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            ChatBackend.shared.triggerAction(id: actionId) { message, error in
-                if let error = error {
-                    reject("ACTION_ERROR", error.localizedDescription, error)
-                } else if let message = message {
-                    let messageDict = RNBoostAIMessageConverter.messageToDictionary(message)
-                    resolve(messageDict)
-                } else {
-                    reject("ACTION_ERROR", "No response", nil)
-                }
-            }
+            ChatBackend.shared.triggerAction(id: actionId, completion: self.messageCompletion("TRIGGER_ERROR", resolve, reject))
         }
     }
 
     @objc
     func sendSmartReply(_ value: String,
-                       resolve: @escaping RCTPromiseResolveBlock,
-                       reject: @escaping RCTPromiseRejectBlock) {
+                        resolve: @escaping RCTPromiseResolveBlock,
+                        reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            ChatBackend.shared.smartReply(value: value) { message, error in
-                if let error = error {
-                    reject("SMART_REPLY_ERROR", error.localizedDescription, error)
-                } else if let message = message {
-                    let messageDict = RNBoostAIMessageConverter.messageToDictionary(message)
-                    resolve(messageDict)
-                } else {
-                    reject("SMART_REPLY_ERROR", "No response", nil)
-                }
-            }
+            ChatBackend.shared.smartReply(value: value, completion: self.messageCompletion("SMART_REPLY_ERROR", resolve, reject))
         }
     }
 
     @objc
     func sendHumanChatMessage(_ value: String,
-                             resolve: @escaping RCTPromiseResolveBlock,
-                             reject: @escaping RCTPromiseRejectBlock) {
+                              resolve: @escaping RCTPromiseResolveBlock,
+                              reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            ChatBackend.shared.humanChatPost(value: value) { message, error in
-                if let error = error {
-                    reject("SEND_ERROR", error.localizedDescription, error)
-                } else if let message = message {
-                    let messageDict = RNBoostAIMessageConverter.messageToDictionary(message)
-                    resolve(messageDict)
-                } else {
-                    reject("SEND_ERROR", "No response", nil)
-                }
-            }
+            ChatBackend.shared.humanChatPost(value: value, completion: self.messageCompletion("HUMAN_CHAT_ERROR", resolve, reject))
         }
     }
 
+    /// `clientTyping(value:)` already sends TYPING (throttled, human-chat only); resolve its
+    /// `ClientTyping` result like Android does.
     @objc
     func clientTyping(_ value: String,
-                     resolve: @escaping RCTPromiseResolveBlock,
-                     reject: @escaping RCTPromiseRejectBlock) {
+                      resolve: @escaping RCTPromiseResolveBlock,
+                      reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            _ = ChatBackend.shared.clientTyping(value: value)
-            ChatBackend.shared.typing { message, error in
-                if let error = error {
-                    reject("TYPING_ERROR", error.localizedDescription, error)
-                } else if let message = message {
-                    let messageDict = RNBoostAIMessageConverter.messageToDictionary(message)
-                    resolve(messageDict)
-                } else {
-                    reject("TYPING_ERROR", "No response", nil)
-                }
-            }
+            let typing = ChatBackend.shared.clientTyping(value: value)
+            resolve(["length": typing.length, "maxLength": typing.maxLength])
         }
     }
 
@@ -538,21 +509,22 @@ class RNBoostAIModule: NSObject {
 
     @objc
     func sendFeedback(_ messageId: String,
-                     value: NSNumber,
-                     resolve: @escaping RCTPromiseResolveBlock,
-                     reject: @escaping RCTPromiseRejectBlock) {
+                      value: NSNumber,
+                      resolve: @escaping RCTPromiseResolveBlock,
+                      reject: @escaping RCTPromiseRejectBlock) {
+        let feedbackValue: FeedbackValue
+        switch value.doubleValue {
+        case 1: feedbackValue = .positive
+        case -1: feedbackValue = .negative
+        case 0: feedbackValue = .removePositive
+        case -2: feedbackValue = .removeNegative
+        default:
+            reject("FEEDBACK_ERROR", "Invalid feedback value: \(value) (expected 1, -1, 0 or -2)", nil)
+            return
+        }
         DispatchQueue.main.async {
-            let feedbackValue: FeedbackValue = value.intValue > 0 ? .positive : .negative
-            ChatBackend.shared.feedback(id: messageId, value: feedbackValue) { message, error in
-                if let error = error {
-                    reject("FEEDBACK_ERROR", error.localizedDescription, error)
-                } else if let message = message {
-                    let messageDict = RNBoostAIMessageConverter.messageToDictionary(message)
-                    resolve(messageDict)
-                } else {
-                    reject("FEEDBACK_ERROR", "No response", nil)
-                }
-            }
+            ChatBackend.shared.feedback(id: messageId, value: feedbackValue,
+                                        completion: self.messageCompletion("FEEDBACK_ERROR", resolve, reject))
         }
     }
 
@@ -562,16 +534,8 @@ class RNBoostAIModule: NSObject {
                                   resolve: @escaping RCTPromiseResolveBlock,
                                   reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            ChatBackend.shared.conversationFeedback(rating: rating.intValue, text: text) { message, error in
-                if let error = error {
-                    reject("FEEDBACK_ERROR", error.localizedDescription, error)
-                } else if let message = message {
-                    let messageDict = RNBoostAIMessageConverter.messageToDictionary(message)
-                    resolve(messageDict)
-                } else {
-                    reject("FEEDBACK_ERROR", "No response", nil)
-                }
-            }
+            ChatBackend.shared.conversationFeedback(rating: rating.intValue, text: text,
+                                                    completion: self.messageCompletion("CONVERSATION_FEEDBACK_ERROR", resolve, reject))
         }
     }
 
@@ -579,35 +543,17 @@ class RNBoostAIModule: NSObject {
 
     @objc
     func poll(_ resolve: @escaping RCTPromiseResolveBlock,
-             reject: @escaping RCTPromiseRejectBlock) {
+              reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            ChatBackend.shared.poll(message: nil) { message, error in
-                if let error = error {
-                    reject("POLL_ERROR", error.localizedDescription, error)
-                } else if let message = message {
-                    let messageDict = RNBoostAIMessageConverter.messageToDictionary(message)
-                    resolve(messageDict)
-                } else {
-                    reject("POLL_ERROR", "No response", nil)
-                }
-            }
+            ChatBackend.shared.poll(message: nil, completion: self.messageCompletion("POLL_ERROR", resolve, reject))
         }
     }
 
     @objc
     func pollStop(_ resolve: @escaping RCTPromiseResolveBlock,
-                 reject: @escaping RCTPromiseRejectBlock) {
+                  reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            ChatBackend.shared.pollStop(message: nil) { message, error in
-                if let error = error {
-                    reject("POLL_ERROR", error.localizedDescription, error)
-                } else if let message = message {
-                    let messageDict = RNBoostAIMessageConverter.messageToDictionary(message)
-                    resolve(messageDict)
-                } else {
-                    reject("POLL_ERROR", "No response", nil)
-                }
-            }
+            ChatBackend.shared.pollStop(message: nil, completion: self.messageCompletion("POLL_STOP_ERROR", resolve, reject))
         }
     }
 
@@ -618,6 +564,7 @@ class RNBoostAIModule: NSObject {
                    message: String?,
                    resolve: @escaping RCTPromiseResolveBlock,
                    reject: @escaping RCTPromiseRejectBlock) {
+        // The SDK's `uploadFilesToAPI` is internal, so there is no public way to upload from here.
         reject("NOT_IMPLEMENTED", "File upload not yet implemented for iOS", nil)
     }
 
@@ -625,19 +572,11 @@ class RNBoostAIModule: NSObject {
 
     @objc
     func downloadConversation(_ userToken: String?,
-                             resolve: @escaping RCTPromiseResolveBlock,
-                             reject: @escaping RCTPromiseRejectBlock) {
+                              resolve: @escaping RCTPromiseResolveBlock,
+                              reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            ChatBackend.shared.download { message, error in
-                if let error = error {
-                    reject("DOWNLOAD_ERROR", error.localizedDescription, error)
-                } else if let message = message {
-                    let messageDict = RNBoostAIMessageConverter.messageToDictionary(message)
-                    resolve(messageDict)
-                } else {
-                    reject("DOWNLOAD_ERROR", "No response", nil)
-                }
-            }
+            ChatBackend.shared.download(userToken: userToken,
+                                        completion: self.messageCompletion("DOWNLOAD_ERROR", resolve, reject))
         }
     }
 
@@ -645,12 +584,9 @@ class RNBoostAIModule: NSObject {
 
     @objc
     func getMessages(_ resolve: @escaping RCTPromiseResolveBlock,
-                    reject: @escaping RCTPromiseRejectBlock) {
+                     reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            let messagesArray = ChatBackend.shared.messages.map { message in
-                RNBoostAIMessageConverter.messageToDictionary(message)
-            }
-            resolve(messagesArray)
+            resolve(ChatBackend.shared.messages.map { RNBoostAIMessageConverter.messageToDictionary($0) })
         }
     }
 
@@ -658,26 +594,88 @@ class RNBoostAIModule: NSObject {
 
     @objc
     func openChatModal(_ customConfig: [String: Any]?) {
-        DispatchQueue.main.async(execute: {
-            guard let rootVC = UIApplication.shared.windows.first?.rootViewController else { return }
-
+        DispatchQueue.main.async {
             // Prefer a per-call config, otherwise the global one set via setCustomConfig.
             var config = RNBoostAIModule.sharedCustomConfig
-            if let customConfig = customConfig,
-               let decoded = try? RNBoostAIConfigConverter.chatConfig(from: customConfig) {
-                config = decoded
+            if let customConfig = customConfig {
+                do {
+                    config = try RNBoostAIConfigConverter.chatConfig(from: customConfig)
+                } catch {
+                    // Void method: surface the problem in the device log and to JS error listeners.
+                    let message = "openChatModal: invalid customConfig, using the config from setCustomConfig instead (\(error))"
+                    NSLog("[BoostAI] %@", message)
+                    if !self.observationTokens.isEmpty {
+                        self.sendEvent(withName: RNBoostAIModule.eventError,
+                                       body: ["error": message, "code": "CONFIG_ERROR"])
+                    }
+                }
+            }
+
+            guard let presenter = RCTPresentedViewController() else {
+                NSLog("[BoostAI] openChatModal: no view controller to present from")
+                return
             }
 
             let chatVC = ChatViewController(backend: ChatBackend.shared, customConfig: config)
-
             let navVC = UINavigationController(rootViewController: chatVC)
             navVC.modalPresentationStyle = .fullScreen
 
-            var presentingVC: UIViewController = rootVC
-            while let presented = presentingVC.presentedViewController {
-                presentingVC = presented
+            // Unlike the floating avatar, ChatViewController does not publish chatPanelOpened when
+            // presented by the host, so publish it once the panel is actually on screen.
+            presenter.present(navVC, animated: true) {
+                BoostUIEvents.shared.publishEvent(event: .chatPanelOpened)
             }
-            presentingVC.present(navVC, animated: true)
-        })
+        }
+    }
+}
+
+/// RESUME command with every field the SDK's (non-constructible) `CommandResume` encodes,
+/// using the same wire keys.
+private struct RNBoostAIResumeCommand: ConversationProtocol {
+    var command = Command.RESUME
+    var filterValues: [String]?
+    var conversationId: String?
+    var userToken: String?
+    var language: String?
+    var clean: Bool?
+    var skill: String?
+    var skipWelcomeMessage: Bool
+    var customPayload: AnyCodable?
+
+    init(filterValues: [String]?, conversationId: String?, userToken: String?, language: String?,
+         clean: Bool?, skill: String?, skipWelcomeMessage: Bool, customPayload: AnyCodable?) {
+        self.filterValues = filterValues
+        self.conversationId = conversationId
+        self.userToken = userToken
+        self.language = language
+        self.clean = clean
+        self.skill = skill
+        self.skipWelcomeMessage = skipWelcomeMessage
+        self.customPayload = customPayload
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case command
+        case filterValues = "filter_values"
+        case conversationId = "conversation_id"
+        case userToken = "user_token"
+        case language
+        case clean
+        case skill
+        case skipWelcomeMessage = "skip_welcome_message"
+        case customPayload = "custom_payload"
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(command, forKey: .command)
+        try container.encodeIfPresent(filterValues, forKey: .filterValues)
+        try container.encodeIfPresent(conversationId, forKey: .conversationId)
+        try container.encodeIfPresent(userToken, forKey: .userToken)
+        try container.encodeIfPresent(language, forKey: .language)
+        try container.encodeIfPresent(clean, forKey: .clean)
+        try container.encodeIfPresent(skill, forKey: .skill)
+        try container.encode(skipWelcomeMessage, forKey: .skipWelcomeMessage)
+        try container.encodeIfPresent(customPayload, forKey: .customPayload)
     }
 }

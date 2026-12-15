@@ -21,17 +21,27 @@ class BoostAIChatViewManager: RCTViewManager {
         return container
     }
 
+    private func withContainer(_ reactTag: NSNumber, _ action: @escaping (RNChatViewContainer) -> Void) {
+        // Look the view up through the UI manager rather than the block's `viewRegistry`: in the
+        // bridgeless interop layer that registry is an NSDictionary subclass that only implements
+        // `objectForKey:`, and Swift's bridging to `[NSNumber: UIView]` copies it as empty.
+        bridge.uiManager.addUIBlock { uiManager, _ in
+            guard let view = uiManager?.view(forReactTag: reactTag) as? RNChatViewContainer else { return }
+            action(view)
+        }
+    }
+
     private func withChatViewController(_ reactTag: NSNumber, _ action: @escaping (ChatViewController) -> Void) {
-        bridge.uiManager.addUIBlock { _, viewRegistry in
-            guard let view = viewRegistry?[reactTag] as? RNChatViewContainer,
-                  let chatVC = view.chatViewController else { return }
-            action(chatVC)
+        withContainer(reactTag) { view in
+            if let chatVC = view.chatViewController {
+                action(chatVC)
+            }
         }
     }
 
     @objc
     func close(_ reactTag: NSNumber) {
-        withChatViewController(reactTag) { $0.dismiss(animated: true) }
+        withContainer(reactTag) { $0.closeChat() }
     }
 
     @objc
@@ -46,27 +56,47 @@ class BoostAIChatViewManager: RCTViewManager {
 
     @objc
     func showFeedback(_ reactTag: NSNumber) {
-        withChatViewController(reactTag) { $0.showConversationFeedbackInput() }
+        withChatViewController(reactTag) { $0.showFeedback() }
     }
 
     @objc
     func hideFeedback(_ reactTag: NSNumber) {
-        // The iOS SDK has no `hideConversationFeedbackInput`; `hideMenu()` dismisses the menu/feedback
-        // overlay, which is the closest available behaviour.
-        withChatViewController(reactTag) { $0.hideMenu() }
+        withChatViewController(reactTag) { $0.hideFeedback() }
     }
 }
 
 class RNChatViewContainer: UIView {
     var chatViewController: ChatViewController?
     private weak var parentViewController: UIViewController?
+    private var isClosed = false
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
 
-        if window != nil && chatViewController == nil {
+        if window != nil && chatViewController == nil && !isClosed {
             setupChatViewController()
         }
+    }
+
+    /// Same behaviour as Android: remove the embedded chat (the view stays mounted but empty;
+    /// unmount it or mount a new one to show the chat again), stop polling and publish
+    /// `chatPanelClosed`. `ChatViewController.closeConversation()` is not used because for a
+    /// child view controller `presentingViewController` is the presenter of the *host* screen, so
+    /// inside a modally presented RN screen it would dismiss that screen.
+    func closeChat() {
+        guard chatViewController != nil else { return }
+        isClosed = true
+        teardownChatViewController()
+        ChatBackend.shared.stopPolling()
+        BoostUIEvents.shared.publishEvent(event: .chatPanelClosed)
+    }
+
+    private func teardownChatViewController() {
+        guard let chatVC = chatViewController else { return }
+        chatVC.willMove(toParent: nil)
+        chatVC.view.removeFromSuperview()
+        chatVC.removeFromParent()
+        chatViewController = nil
     }
 
     private func setupChatViewController() {
@@ -81,7 +111,7 @@ class RNChatViewContainer: UIView {
         }
 
         guard let parentVC = parentViewController else {
-            print("[RNBoostAIChatViewManager] Warning: Could not find parent view controller")
+            NSLog("[BoostAI] BoostAIChatView: could not find a parent view controller")
             return
         }
 
@@ -106,12 +136,7 @@ class RNChatViewContainer: UIView {
     }
 
     override func removeFromSuperview() {
-        if let chatVC = chatViewController {
-            chatVC.willMove(toParent: nil)
-            chatVC.view.removeFromSuperview()
-            chatVC.removeFromParent()
-            chatViewController = nil
-        }
+        teardownChatViewController()
         super.removeFromSuperview()
     }
 }
@@ -123,38 +148,10 @@ class BoostAIAvatarViewManager: RCTViewManager {
         return true
     }
 
+    /// `AgentAvatarView` installs its own tap recognizer that presents the chat from the top-most
+    /// view controller and publishes `chatPanelOpened`, so no extra handling is needed here.
     override func view() -> UIView! {
-        let avatarView = AgentAvatarView(backend: ChatBackend.shared,
-                                         customConfig: RNBoostAIModule.sharedCustomConfig)
-        avatarView.avatarSize = 60.0
-
-        // Add tap gesture to present chat modally
-        let tapGesture = UITapGestureRecognizer(target: self, action: #selector(handleAvatarTap(_:)))
-        avatarView.addGestureRecognizer(tapGesture)
-
-        return avatarView
-    }
-
-    @objc
-    private func handleAvatarTap(_ gesture: UITapGestureRecognizer) {
-        DispatchQueue.main.async(execute: {
-            guard let window = UIApplication.shared.windows.first,
-                  let rootVC = window.rootViewController else { return }
-
-            let chatVC = ChatViewController(backend: ChatBackend.shared,
-                                            customConfig: RNBoostAIModule.sharedCustomConfig)
-
-            let navVC = UINavigationController(rootViewController: chatVC)
-            navVC.modalPresentationStyle = .fullScreen
-
-            var presentingVC = rootVC
-            while let presented = presentingVC.presentedViewController {
-                presentingVC = presented
-            }
-
-            presentingVC.present(navVC, animated: true) {
-                BoostUIEvents.shared.publishEvent(event: .chatPanelOpened, detail: nil)
-            }
-        })
+        return AgentAvatarView(backend: ChatBackend.shared,
+                               customConfig: RNBoostAIModule.sharedCustomConfig)
     }
 }
