@@ -16,7 +16,16 @@ import type {
   ClientTyping,
   StartOptions,
   ResumeOptions,
+  FeedbackValue,
 } from './types';
+
+/** Numeric feedback codes understood by both native modules. */
+const FEEDBACK_VALUE_CODES: Record<FeedbackValue, number> = {
+  positive: 1,
+  negative: -1,
+  remove_positive: 0,
+  remove_negative: -2,
+};
 
 // Use TurboModule directly
 const BoostAIModuleNative = NativeBoostAI;
@@ -152,10 +161,12 @@ class BoostAIModuleClass {
   }
 
   /**
-   * Set the user-group filter values
-   * @param values - Array of filter value strings (pass [] to clear)
+   * Set the user-group filter values. These take precedence over
+   * `chatPanel.header.filters.filterValues` in the (custom) config, so use this when the
+   * filter must change at runtime (e.g. switching market).
+   * @param values - Array of filter value strings, or `null` to clear (config values apply again)
    */
-  setFilterValues(values: string[]): void {
+  setFilterValues(values: string[] | null): void {
     BoostAIModuleNative.setFilterValues(values);
   }
 
@@ -333,11 +344,16 @@ class BoostAIModuleClass {
   /**
    * Send message feedback (thumbs up/down)
    * @param id - Message ID
-   * @param value - Feedback value (1=positive, -1=negative, 0=remove)
+   * @param value - A `FeedbackValue`, or the numeric form
+   *   (1=positive, -1=negative, 0=remove positive, -2=remove negative)
    * @returns Promise resolving to API message
    */
-  sendFeedback(id: string, value: number): Promise<APIMessage> {
-    return BoostAIModuleNative.sendFeedback(id, value);
+  sendFeedback(id: string, value: FeedbackValue | number): Promise<APIMessage> {
+    const numeric = typeof value === 'number' ? value : FEEDBACK_VALUE_CODES[value];
+    if (numeric === undefined) {
+      return Promise.reject(new Error(`Invalid feedback value: ${String(value)}`));
+    }
+    return BoostAIModuleNative.sendFeedback(id, numeric);
   }
 
   /**

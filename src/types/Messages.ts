@@ -3,11 +3,15 @@
  * Mirrors the Kotlin SDK message structure
  */
 
-export type ChatStatus = 'virtual_agent' | 'in_human_chat_queue' | 'assigned_to_human';
+/**
+ * `'unknown'` is emitted when the server sends a status the native SDK does not recognise
+ * (native SDK >= 1.3). Leave the conversation in whatever mode it was already in.
+ */
+export type ChatStatus = 'virtual_agent' | 'in_human_chat_queue' | 'assigned_to_human' | 'unknown';
 export type SourceType = 'bot' | 'client';
 export type LinkType = 'action_link' | 'external_link';
 export type ElementType = 'text' | 'html' | 'image' | 'video' | 'json' | 'links' | 'unknown';
-export type FunctionType = 'approve' | 'deny';
+export type FunctionType = 'approve' | 'deny' | 'unknown';
 export type FeedbackValue = 'positive' | 'remove_positive' | 'negative' | 'remove_negative';
 
 export interface APIMessage {

@@ -16,7 +16,10 @@ import BoostAIChatViewNativeComponent from './specs/BoostAIChatViewNativeCompone
 const BoostAIChatViewNative = BoostAIChatViewNativeComponent as any;
 
 export interface BoostAIChatViewProps {
-  /** Custom configuration */
+  /**
+   * @deprecated Has no effect: Fabric cannot carry arbitrary objects as view props, so this
+   * value never reaches native. Use `BoostAI.setCustomConfig()` before mounting the view.
+   */
   customConfig?: ChatConfig;
   /** Display as dialog */
   isDialog?: boolean;

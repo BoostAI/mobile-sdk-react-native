@@ -39,4 +39,6 @@ export interface ResumeOptions {
   skill?: string;
   /** BCP-47 language code */
   language?: string;
+  /** Skip displaying the welcome message */
+  skipWelcomeMessage?: boolean;
 }

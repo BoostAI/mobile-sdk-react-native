@@ -23,7 +23,7 @@ export interface Spec extends TurboModule {
   // ==================== Backend properties ====================
 
   setCustomPayload(payload: UnsafeObject | null): void;
-  setFilterValues(values: string[]): void;
+  setFilterValues(values: string[] | null): void;
   setReference(reference: string): void;
   setVanId(vanId: number): void;
   setSkill(skill: string | null): void;
@@ -82,6 +82,11 @@ export interface Spec extends TurboModule {
   // ==================== UI ====================
 
   openChatModal(customConfig: UnsafeObject | null): void;
+
+  // ==================== Event emitter (required by NativeEventEmitter) ====================
+
+  addListener(eventName: string): void;
+  removeListeners(count: number): void;
 }
 
 export default TurboModuleRegistry.getEnforcing<Spec>('BoostAI');

@@ -61,6 +61,8 @@ export interface ErrorEvent {
   error: string;
   /** Error code (optional) */
   code?: string;
+  /** Raw server response body, when the native SDK failed to parse it (optional) */
+  body?: string;
 }
 
 /**
@@ -69,7 +71,10 @@ export interface ErrorEvent {
 export interface UIEvent {
   /** Event type */
   event: BoostAIEvent;
-  /** Event detail/payload */
+  /**
+   * Event detail/payload, passed through as-is when JSON-compatible
+   * (e.g. `string[]` for `filterValuesChanged`, a URL string for `externalLinkClicked`).
+   */
   detail?: any;
 }
 
