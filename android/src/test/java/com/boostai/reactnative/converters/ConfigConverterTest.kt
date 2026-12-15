@@ -68,7 +68,7 @@ class ConfigConverterTest {
     /** What JS gets from getConfig() and hands back to setCustomConfig(): output -> JS -> input. */
     private fun throughJs(config: ChatConfig): ChatConfig = ConfigConverter.toKotlinConfig(jsMap(roundTrip(config)))!!
 
-    // ---------- regression: Boost ticket #29278 ("Boost customer scenario") ----------
+    // ---------- regression: per-market filterValues + startLanguage via customConfig ----------
 
     @Test
     fun customerScenario_filterValuesAndStartLanguage_landInSdkFields() {
