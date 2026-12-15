@@ -83,6 +83,8 @@ interface Ctx {
     languageCandidates?: string[];
     /** A non-default language the bot was observed to actually answer in (set by step 36). */
     otherLanguage?: string;
+    /** Bot text of the default-language welcome, to tell a real translation from a relabelled one. */
+    defaultWelcomeText?: string;
     /** Filter option chosen for the customer scenario (expected in the chat header). */
     scenarioFilter?: { title: string; values: string[] };
     waitForTester: (prompt: string) => Promise<boolean>;
@@ -265,6 +267,16 @@ function linksOf(msg: APIMessage | null | undefined): Link[] {
     );
 }
 
+/** Concatenated text/html of all bot elements in a message (welcome text comparison). */
+function botText(msg: APIMessage | null | undefined): string {
+    return responsesOf(msg)
+        .filter((r) => r.source === 'bot')
+        .flatMap((r) => r.elements ?? [])
+        .map((e) => e.payload?.text ?? e.payload?.html ?? '')
+        .join('\n')
+        .trim();
+}
+
 function lastBotResponse(msg: APIMessage | null | undefined): Response | undefined {
     return responsesOf(msg)
         .filter((r) => r.source === 'bot')
@@ -336,12 +348,18 @@ const STEPS: Step[] = [
             const cfg = await BoostAI.getConfig();
             ctx.serverConfig = cfg;
             const languages = Object.keys(cfg?.messages ?? {}).sort();
+            // Both SDKs fill every language with the default (English) messages, so rank by how many
+            // messages are actually translated: stub languages sink to the end.
+            const base = cfg.messages?.[LANGUAGE] ?? {};
+            const translated = (lang: string) =>
+                Object.entries(cfg.messages?.[lang] ?? {}).filter(
+                    ([key, value]) => canonical(value) !== canonical((base as Record<string, unknown>)[key]),
+                ).length;
             ctx.languageCandidates = languages
                 .filter((l) => l !== LANGUAGE)
-                .sort(
-                    (a, b) =>
-                        Object.keys(cfg.messages?.[b] ?? {}).length - Object.keys(cfg.messages?.[a] ?? {}).length,
-                );
+                .map((l) => ({ l, n: translated(l) }))
+                .sort((a, b) => b.n - a.n || a.l.localeCompare(b.l))
+                .map(({ l }) => l);
             const bad = nonCamelKeys(cfg);
             const ok = languages.length > 0 && isObject(cfg.chatPanel) && bad.length === 0;
             return check(
@@ -751,14 +769,17 @@ const STEPS: Step[] = [
             if (candidates.length === 0) {
                 return skip('server config has only one language');
             }
-            // A language can be configured without content (the bot then answers in its default
-            // language), so probe until one is actually served.
+            // A language can be configured without content: the bot then answers in its default
+            // language, sometimes still labelled with the requested one. A language only counts as
+            // served when the label matches AND the welcome text differs from the default one.
+            ctx.defaultWelcomeText = botText(await freshConversation({ language: LANGUAGE }));
             const tried: string[] = [];
             for (const candidate of candidates) {
                 const res = await freshConversation({ language: candidate });
                 const lang = lastBotResponse(res)?.language;
-                tried.push(`${candidate}→${lang}`);
-                if (lang === candidate) {
+                const translated = botText(res) !== '' && botText(res) !== ctx.defaultWelcomeText;
+                tried.push(`${candidate}→${lang}${translated ? '' : '(untranslated)'}`);
+                if (lang === candidate && translated) {
                     ctx.otherLanguage = candidate;
                     return pass(`served=${candidate} (tried ${tried.join(' ')})`);
                 }
@@ -794,9 +815,12 @@ const STEPS: Step[] = [
             // freshConversation pins setLanguageCode(LANGUAGE): only startLanguage can yield otherLanguage.
             const res = await freshConversation();
             const lang = lastBotResponse(res)?.language;
+            const translated = botText(res) !== ctx.defaultWelcomeText;
             return check(
-                lang === ctx.otherLanguage,
-                `startLanguage=${ctx.otherLanguage} got=${lang} filter=${chosen ? chosen.title : 'n/a'}`,
+                lang === ctx.otherLanguage && translated,
+                `startLanguage=${ctx.otherLanguage} got=${lang} translatedWelcome=${translated} filter=${
+                    chosen ? chosen.title : 'n/a'
+                }`,
             );
         },
     },
