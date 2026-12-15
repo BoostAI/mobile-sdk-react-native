@@ -76,6 +76,8 @@ export interface Payload {
   json?: any;
   /** Links/buttons */
   links?: Link[];
+  /** Presentation hint from the server (e.g. a bubble style name) */
+  style?: string;
 }
 
 export interface Link {
@@ -102,10 +104,10 @@ export interface Link {
 }
 
 export interface ConversationResult {
-  /** Conversation ID */
-  id: string | null;
-  /** Conversation reference */
-  reference: string | null;
+  /** Conversation ID (omitted when the server sends none) */
+  id?: string;
+  /** Conversation reference (omitted when the server sends none) */
+  reference?: string;
   /** Conversation state */
   state: ConversationState;
 }
@@ -145,15 +147,26 @@ export interface ConversationStateFiles {
 }
 
 export interface SmartReply {
-  /** Smart reply options */
-  replies?: SmartReplyOption[];
+  /** Virtual-agent suggestions */
+  va: SmartReplyVA[];
+  /** Words the server considered important in the user input */
+  importantWords: SmartReplyImportantWords;
 }
 
-export interface SmartReplyOption {
-  /** Reply ID */
-  id: string;
-  /** Reply text */
-  text: string;
+export interface SmartReplyVA {
+  /** Links/buttons for this suggestion */
+  links: Link[];
+  /** Suggested message texts */
+  messages: string[];
+  /** Relevance score */
+  score: number;
+  /** Suggestion subtitle */
+  subTitle: string;
+}
+
+export interface SmartReplyImportantWords {
+  original: string[];
+  processed: string[];
 }
 
 export interface File {

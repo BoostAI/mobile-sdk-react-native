@@ -26,6 +26,7 @@ const FEEDBACK_VALUE_CODES: Record<FeedbackValue, number> = {
   remove_positive: 0,
   remove_negative: -2,
 };
+const VALID_FEEDBACK_CODES = new Set(Object.values(FEEDBACK_VALUE_CODES));
 
 // Use TurboModule directly
 const BoostAIModuleNative = NativeBoostAI;
@@ -349,8 +350,13 @@ class BoostAIModuleClass {
    * @returns Promise resolving to API message
    */
   sendFeedback(id: string, value: FeedbackValue | number): Promise<APIMessage> {
-    const numeric = typeof value === 'number' ? value : FEEDBACK_VALUE_CODES[value];
-    if (numeric === undefined) {
+    const numeric =
+      typeof value === 'number'
+        ? value
+        : Object.prototype.hasOwnProperty.call(FEEDBACK_VALUE_CODES, value)
+          ? FEEDBACK_VALUE_CODES[value]
+          : undefined;
+    if (numeric === undefined || !VALID_FEEDBACK_CODES.has(numeric)) {
       return Promise.reject(new Error(`Invalid feedback value: ${String(value)}`));
     }
     return BoostAIModuleNative.sendFeedback(id, numeric);

@@ -3,7 +3,7 @@
  * Subscribe to specific UI events
  */
 
-import { useEffect, useCallback } from 'react';
+import { useEffect, useRef } from 'react';
 import { BoostAI } from '../BoostAIModule';
 import type { BoostAIEvent } from '../types';
 
@@ -25,21 +25,25 @@ export function useBoostAIEvents(
   eventType: BoostAIEvent | BoostAIEvent[],
   callback: (detail?: any) => void
 ): void {
-  const memoizedCallback = useCallback(callback, [callback]);
+  // Keep the latest callback without re-subscribing, and key the subscription on the event
+  // names' value so inline arrays/arrow functions don't resubscribe on every render.
+  const callbackRef = useRef(callback);
+  callbackRef.current = callback;
+  const eventKey = (Array.isArray(eventType) ? eventType : [eventType]).join('|');
 
   useEffect(() => {
-    const eventTypes = Array.isArray(eventType) ? eventType : [eventType];
+    const eventTypes = eventKey.split('|');
 
     const subscription = BoostAI.addUIEventListener((event) => {
       if (eventTypes.includes(event.event)) {
-        memoizedCallback(event.detail);
+        callbackRef.current(event.detail);
       }
     });
 
     return () => {
       subscription.remove();
     };
-  }, [eventType, memoizedCallback]);
+  }, [eventKey]);
 }
 
 /**
@@ -55,15 +59,16 @@ export function useBoostAIEvents(
 export function useBoostAIAllEvents(
   callback: (event: BoostAIEvent, detail?: any) => void
 ): void {
-  const memoizedCallback = useCallback(callback, [callback]);
+  const callbackRef = useRef(callback);
+  callbackRef.current = callback;
 
   useEffect(() => {
     const subscription = BoostAI.addUIEventListener((eventData) => {
-      memoizedCallback(eventData.event, eventData.detail);
+      callbackRef.current(eventData.event, eventData.detail);
     });
 
     return () => {
       subscription.remove();
     };
-  }, [memoizedCallback]);
+  }, []);
 }

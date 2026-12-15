@@ -3,7 +3,7 @@
  * Provides initialization and common chat operations
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { BoostAI } from '../BoostAIModule';
 import type { ChatConfig, APIMessage } from '../types';
 
@@ -65,6 +65,12 @@ export function useBoostAI(options: UseBoostAIOptions): UseBoostAIResult {
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [config, setConfig] = useState<ChatConfig | null>(null);
 
+  // Callers commonly pass `customConfig` as an inline object literal. Depend on its serialised
+  // value rather than its identity, otherwise every render would re-initialise the SDK.
+  const customConfigKey = customConfig ? JSON.stringify(customConfig) : null;
+  const customConfigRef = useRef(customConfig);
+  customConfigRef.current = customConfig;
+
   // Initialize SDK
   useEffect(() => {
     let mounted = true;
@@ -85,9 +91,11 @@ export function useBoostAI(options: UseBoostAIOptions): UseBoostAIResult {
         if (!mounted) return;
 
         // Set custom config if provided
-        if (customConfig) {
-          await BoostAI.setCustomConfig(customConfig);
-          setConfig(customConfig);
+        const currentCustomConfig = customConfigRef.current;
+        if (currentCustomConfig) {
+          await BoostAI.setCustomConfig(currentCustomConfig);
+          if (!mounted) return;
+          setConfig(currentCustomConfig);
         } else {
           setConfig(initialConfig);
         }
@@ -115,7 +123,7 @@ export function useBoostAI(options: UseBoostAIOptions): UseBoostAIResult {
     return () => {
       mounted = false;
     };
-  }, [domain, customConfig, languageCode, userToken, autoStart]);
+  }, [domain, customConfigKey, languageCode, userToken, autoStart]);
 
   // Listen for conversation ID changes
   useEffect(() => {
