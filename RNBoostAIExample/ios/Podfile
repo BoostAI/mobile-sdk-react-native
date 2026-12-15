@@ -15,10 +15,14 @@ if linkage != nil
 end
 
 target 'RNBoostAIExample' do
-  # Declared before `use_native_modules!` so autolinking skips it (it only adds pods the target
-  # doesn't declare yet) and the native unit tests (ios-tests/, podspec test_spec 'Tests') are
-  # generated as the `boostai-react-native-Unit-Tests` scheme.
-  pod 'boostai-react-native', :path => '../node_modules/@boostai/mobile-sdk-react-native', :testspecs => ['Tests']
+  # The library's native unit tests (ios-tests/, podspec test_spec 'Tests') only exist when the
+  # library was copied with setup-and-tools/install-local-boostai.sh; a plain `npm install` copies
+  # the npm package contents, which don't include them. Declared before `use_native_modules!` so
+  # autolinking skips the pod; generates the `boostai-react-native-Unit-Tests` scheme.
+  boostai_path = '../node_modules/@boostai/mobile-sdk-react-native'
+  if File.directory?(File.join(__dir__, boostai_path, 'ios-tests'))
+    pod 'boostai-react-native', :path => boostai_path, :testspecs => ['Tests']
+  end
 
   config = use_native_modules!
 

@@ -10,7 +10,7 @@
     "test": "jest"
   },
   "dependencies": {
-    "@boostai/mobile-sdk-react-native": "^1.0.0",
+    "@boostai/mobile-sdk-react-native": "file:..",
     "@react-native/new-app-screen": "0.83.0",
     "react": "19.2.0",
     "react-native": "0.83.0",

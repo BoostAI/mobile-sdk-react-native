@@ -1,97 +1,79 @@
-This is a new [**React Native**](https://reactnative.dev) project, bootstrapped using [`@react-native-community/cli`](https://github.com/react-native-community/cli).
+# RNBoostAIExample
 
-# Getting Started
+Example and test-bench app for `@boostai/mobile-sdk-react-native`. It always uses the library code from
+this repository (the parent folder), not the version published on npm, and talks to the demo bot at
+`sdk.boost.ai`.
 
-> **Note**: Make sure you have completed the [Set Up Your Environment](https://reactnative.dev/docs/set-up-your-environment) guide before proceeding.
+Tabs:
+- **BENCH**: buttons for every API call, with a live log of results and events.
+- **FULLSCREEN** / **AVATAR**: the embedded chat view and the floating avatar.
+- **PARITY**: a scripted 44-step suite with PASS/FAIL per step, used to compare iOS and Android (see
+  `docs/TESTING.md` in the repository root).
+- **ANDROIDQA**: manual checks for the Android native layer.
 
-## Step 1: Start Metro
+## Prerequisites
 
-First, you will need to run **Metro**, the JavaScript build tool for React Native.
+- Node ≥ 20
+- **iOS:** Xcode 26, CocoaPods (`brew install cocoapods`), an Apple ID added in Xcode (Settings → Accounts)
+- **Android:** Android Studio / SDK 36, JDK 17+
 
-To start the Metro dev server, run the following command from the root of your React Native project:
+## Setup (from a fresh clone)
 
 ```sh
-# Using npm
+# 1. Library: installs its dev tools and builds lib/
+npm install
+
+# 2. Example app: copies the library from the parent folder into node_modules
+cd RNBoostAIExample
+npm install
+
+# 3. iOS only
+cd ios && pod install && cd ..
+```
+
+The example depends on the library as `file:..` with `install-links=true` (see `.npmrc`), so npm copies
+the package instead of symlinking it, the way an app would get it from npm. **After changing library code**,
+run `npm install` in `RNBoostAIExample` again (or `../setup-and-tools/install-local-boostai.sh`, below), then
+rebuild the app.
+
+## Run on an iPhone
+
+1. Connect the iPhone (or pair it over Wi-Fi in Xcode) and enable Developer Mode on it
+   (Settings → Privacy & Security → Developer Mode).
+2. Open `ios/RNBoostAIExample.xcworkspace` in Xcode (the **workspace**, not the `.xcodeproj`).
+3. Select the `RNBoostAIExample` target → **Signing & Capabilities** → choose your **Team**. If Xcode says
+   the bundle identifier is unavailable, change it to something unique, e.g. `no.yourname.RNBoostAIExample`.
+4. Pick the iPhone as the run destination.
+5. Choose the build type:
+   - **Standalone (easiest):** Product → Scheme → Edit Scheme → Run → Build Configuration: **Release**.
+     The JavaScript is bundled into the app, so no Metro server is needed.
+   - **Development (Debug):** start Metro first with `npm start` in `RNBoostAIExample`. The phone must be on
+     the same Wi-Fi network as the Mac.
+6. Press **Run** (⌘R). The first launch may ask you to trust the developer certificate on the phone
+   (Settings → General → VPN & Device Management).
+
+From the command line instead: `npx react-native run-ios --device "<iPhone name>" --mode Release`.
+
+## Run on the iOS simulator
+
+```sh
+npm start            # Metro, in one terminal
+npm run ios          # in another
+```
+
+## Run on Android
+
+```sh
 npm start
-
-# OR using Yarn
-yarn start
-```
-
-## Step 2: Build and run your app
-
-With Metro running, open a new terminal window/pane from the root of your React Native project, and use one of the following commands to build and run your Android or iOS app:
-
-### Android
-
-```sh
-# Using npm
 npm run android
-
-# OR using Yarn
-yarn android
 ```
 
-### iOS
+The app needs Kotlin ≥ 2.3.0, which `android/build.gradle` already sets (see "Android requirements" in the
+library README).
 
-For iOS, remember to install CocoaPods dependencies (this only needs to be run on first clone or after updating native deps).
+## Library development loop (native tests)
 
-The first time you create a new project, run the Ruby bundler to install CocoaPods itself:
-
-```sh
-bundle install
-```
-
-Then, and every time you update your native dependencies, run:
-
-```sh
-bundle exec pod install
-```
-
-For more information, please visit [CocoaPods Getting Started guide](https://guides.cocoapods.org/using/getting-started.html).
-
-```sh
-# Using npm
-npm run ios
-
-# OR using Yarn
-yarn ios
-```
-
-If everything is set up correctly, you should see your new app running in the Android Emulator, iOS Simulator, or your connected device.
-
-This is one way to run your app — you can also build it directly from Android Studio or Xcode.
-
-## Step 3: Modify your app
-
-Now that you have successfully run the app, let's make changes!
-
-Open `App.tsx` in your text editor of choice and make some changes. When you save, your app will automatically update and reflect these changes — this is powered by [Fast Refresh](https://reactnative.dev/docs/fast-refresh).
-
-When you want to forcefully reload, for example to reset the state of your app, you can perform a full reload:
-
-- **Android**: Press the <kbd>R</kbd> key twice or select **"Reload"** from the **Dev Menu**, accessed via <kbd>Ctrl</kbd> + <kbd>M</kbd> (Windows/Linux) or <kbd>Cmd ⌘</kbd> + <kbd>M</kbd> (macOS).
-- **iOS**: Press <kbd>R</kbd> in iOS Simulator.
-
-## Congratulations! :tada:
-
-You've successfully run and modified your React Native App. :partying_face:
-
-### Now what?
-
-- If you want to add this new React Native code to an existing application, check out the [Integration guide](https://reactnative.dev/docs/integration-with-existing-apps).
-- If you're curious to learn more about React Native, check out the [docs](https://reactnative.dev/docs/getting-started).
-
-# Troubleshooting
-
-If you're having issues getting the above steps to work, see the [Troubleshooting](https://reactnative.dev/docs/troubleshooting) page.
-
-# Learn More
-
-To learn more about React Native, take a look at the following resources:
-
-- [React Native Website](https://reactnative.dev) - learn more about React Native.
-- [Getting Started](https://reactnative.dev/docs/environment-setup) - an **overview** of React Native and how setup your environment.
-- [Learn the Basics](https://reactnative.dev/docs/getting-started) - a **guided tour** of the React Native **basics**.
-- [Blog](https://reactnative.dev/blog) - read the latest official React Native **Blog** posts.
-- [`@facebook/react-native`](https://github.com/facebook/react-native) - the Open Source; GitHub **repository** for React Native.
+`../setup-and-tools/install-local-boostai.sh [ios|android|both]` copies the **whole** library working tree,
+including the native unit tests, regenerates codegen and runs `pod install`. When `ios-tests/` is present,
+the Podfile also adds the `boostai-react-native-Unit-Tests` scheme. How to run all test layers is described in
+`docs/TESTING.md`.
