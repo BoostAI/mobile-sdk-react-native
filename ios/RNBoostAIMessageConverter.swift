@@ -74,11 +74,14 @@ class RNBoostAIMessageConverter {
 
     private static func responseToDictionary(_ response: Response) -> [String: Any] {
         var dict: [String: Any] = [
-            "id": response.id,
             "source": response.source.rawValue,
             "language": response.language,
             "elements": response.elements.map { elementToDictionary($0) },
         ]
+        // The SDK coerces a missing id to ""; omit it like Android does.
+        if !response.id.isEmpty {
+            dict["id"] = response.id
+        }
 
         if let avatarUrl = response.avatarUrl {
             dict["avatarUrl"] = avatarUrl

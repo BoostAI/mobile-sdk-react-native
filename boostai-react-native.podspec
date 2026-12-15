@@ -19,4 +19,11 @@ Pod::Spec.new do |s|
   s.dependency "BoostAI", "~> 1.3"
 
   s.swift_version = '5.0'
+
+  # Native converter unit tests (XCTest). Only built when a Podfile opts in with
+  # `:testspecs => ['Tests']`; `ios-tests/` is outside `source_files` and not shipped to npm.
+  s.test_spec 'Tests' do |t|
+    t.source_files = 'ios-tests/**/*.swift'
+    t.frameworks = 'XCTest'
+  end
 end

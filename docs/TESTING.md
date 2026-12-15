@@ -44,11 +44,10 @@ Files:
 | `src/__tests__/hooks.test.tsx` | `useBoostAI` (init order, customConfig, autoStart, errors, `conversationIdChanged`), `useBoostAIMessages`, `useBoostAIEvents`, `useBoostAIAllEvents` |
 | `src/__tests__/components.test.tsx` | `BoostAIChatView` host props + 5 view commands, `BoostAIAvatarView` props, `BoostAIModalTouchable` press → `openChatModal` |
 
-## 2. Native converter unit tests (drafts in `test-designs/`)
+## 2. Native converter unit tests
 
-Drafts are written against the converter APIs as of the parity work and must be re-checked once
-the iOS/Android parity branches land (API names may move). Details and exact snippets:
-`test-designs/android/README.md` and `test-designs/ios/README.md`.
+Android: drafts in `test-designs/android/` (see `test-designs/android/README.md`), not wired yet.
+iOS: wired and passing, see below and `ios-tests/README.md`.
 
 ### Android — JVM JUnit (`android/src/test/java/...`)
 
@@ -87,28 +86,39 @@ the iOS/Android parity branches land (API names may move). Details and exact sni
 The Android drafts have **not been compiled yet**. Assertions are grouped CONTRACT / CURRENT /
 PENDING DECISION (`@Ignore`).
 
-### iOS — XCTest via podspec `test_spec`
+### iOS — XCTest via podspec `test_spec` (wired, `ios-tests/`)
 
-1. Copy `test-designs/ios/Tests/*.swift` to `ios-tests/` (**outside `ios/`**: the podspec's
-   `source_files = "ios/**/*.{h,m,swift}"` would otherwise compile tests into the library), or keep
-   them in `ios/Tests` and add `s.exclude_files = "ios/Tests/**"`.
-2. Podspec (tests use `@testable import boostai_react_native`; no extra dependency needed):
+Tests live in **`ios-tests/`** at the repo root (details: `ios-tests/README.md`). That folder is
+outside the podspec's `source_files = "ios/**/*.{h,m,swift}"` (not compiled into the library) and
+outside `package.json#files` (not published; verified with `npm pack --dry-run`).
+
+1. Podspec (`boostai-react-native.podspec`):
    ```ruby
    s.test_spec 'Tests' do |t|
      t.source_files = 'ios-tests/**/*.swift'
-     # t.requires_app_host = true   # only if the hostless bundle fails to load React
+     t.frameworks = 'XCTest'
    end
    ```
-3. Example `Podfile`: declare the pod explicitly **before** `use_native_modules!` (autolinking only
-   skips pods that are already declared):
-   `pod 'boostai-react-native', :path => '../node_modules/@boostai/mobile-sdk-react-native', :testspecs => ['Tests']`,
-   then `pod install`.
-4. Run: `xcodebuild test -workspace RNBoostAIExample/ios/RNBoostAIExample.xcworkspace
-   -scheme boostai-react-native-Unit-Tests -destination 'platform=iOS Simulator,name=<sim>'`.
+   Test specs inherit the parent's dependencies (BoostAI, React-Core) and are only built when a
+   Podfile asks for them, so a consumer `pod install` is unaffected (verified with a packed copy
+   that has no `ios-tests/`).
+2. Example `Podfile`: the pod is declared explicitly **before** `use_native_modules!` (autolinking
+   skips pods the target already declares, so there is no duplicate):
+   `pod 'boostai-react-native', :path => '../node_modules/@boostai/mobile-sdk-react-native', :testspecs => ['Tests']`
+3. Run. The example consumes the `node_modules` copy, so sync first (the script rsyncs `ios-tests/`
+   and runs `pod install`):
+   ```sh
+   ./setup-and-tools/install-local-boostai.sh ios
+   cd RNBoostAIExample/ios
+   xcodebuild test -workspace RNBoostAIExample.xcworkspace \
+     -scheme boostai-react-native-Unit-Tests \
+     -destination 'platform=iOS Simulator,name=iPhone 17e'
+   ```
+   The test bundle is hostless; `@testable import boostai_react_native` works because CocoaPods
+   sets `ENABLE_TESTABILITY = YES` for Debug.
 
-The iOS drafts (38 tests) were verified once in a scratch `swiftc` build against the BoostAI 1.3.5
-sources and copies of the converters; the pod `test_spec` wiring itself has not been run yet.
-Assertions where current code diverges from the contract are wrapped in strict `XCTExpectFailure`.
+Known bugs are pinned with a strict `expectKnownFailure` (`XCTExpectFailure`) and a `// KNOWN BUG:`
+comment; the test turns red once the bug is fixed, then remove the wrapper.
 
 ## 3. On-device Parity Suite
 

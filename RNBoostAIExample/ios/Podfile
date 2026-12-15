@@ -15,6 +15,11 @@ if linkage != nil
 end
 
 target 'RNBoostAIExample' do
+  # Declared before `use_native_modules!` so autolinking skips it (it only adds pods the target
+  # doesn't declare yet) and the native unit tests (ios-tests/, podspec test_spec 'Tests') are
+  # generated as the `boostai-react-native-Unit-Tests` scheme.
+  pod 'boostai-react-native', :path => '../node_modules/@boostai/mobile-sdk-react-native', :testspecs => ['Tests']
+
   config = use_native_modules!
 
   # CocoaPods Trunk is read-only (last published BoostAI there is 1.3.4), so newer SDK releases

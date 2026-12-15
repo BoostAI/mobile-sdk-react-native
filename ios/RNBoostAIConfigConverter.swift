@@ -95,11 +95,16 @@ class RNBoostAIConfigConverter {
         return colorPattern.firstMatch(in: string, range: NSRange(string.startIndex..., in: string)) != nil
     }
 
+    /// Free-form subtrees that carry customer data rather than SDK styling; never filtered.
+    private static let opaqueKeys: Set<String> = ["customPayload"]
+
     /// Recursively remove `*Color` entries that the SDK's parser can't read (`#RRGGBB` / `#RRGGBBAA`).
     private static func dropInvalidColors(_ dict: [String: Any], path: String) -> [String: Any] {
         var result: [String: Any] = [:]
         for (key, value) in dict {
-            if let nested = value as? [String: Any] {
+            if opaqueKeys.contains(key) {
+                result[key] = value
+            } else if let nested = value as? [String: Any] {
                 result[key] = dropInvalidColors(nested, path: "\(path).\(key)")
             } else if key.hasSuffix("Color") && !(value is NSNull) && !isValidColor(value) {
                 NSLog("[BoostAI] Ignoring invalid colour %@ = %@ (expected #RRGGBB or #RRGGBBAA)",

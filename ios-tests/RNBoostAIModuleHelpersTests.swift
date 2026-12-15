@@ -1,0 +1,149 @@
+//
+//  RNBoostAIModuleHelpersTests.swift
+//  boostai-react-native Unit Tests
+//
+//  Covers:
+//    RNBoostAIMessageConverter.jsonSafe(_: Any) -> Any        (backend/UI event `detail`, customPayload)
+//    RNBoostAIModule.message(for: Error) -> String             (promise rejection / onError message)
+//    RNBoostAIModule.sendFeedback(_:value:resolve:reject:)     (rejection of unmapped values)
+//    UI event names: emitted as `BoostUIEvents.Event.rawValue` (RNBoostAIModule.registerObservers), so
+//    the SDK raw values ARE the JS event names.
+//
+
+import UIKit
+import XCTest
+import BoostAI
+@testable import boostai_react_native
+
+/// Stand-in for the SDK's internal `SDKError` (same cases that matter): `message(for:)` recognises it
+/// by the NSError domain suffix when it has no description of its own.
+private enum SDKError: LocalizedError {
+    case tooLong(String)
+    case serverUnavailable
+
+    var errorDescription: String? {
+        switch self {
+        case let .tooLong(message): return message
+        case .serverUnavailable: return nil
+        }
+    }
+}
+
+final class RNBoostAIModuleHelpersTests: XCTestCase {
+
+    // MARK: - UI event names
+
+    /// `BoostAIEvent` in src/types/Events.ts.
+    private static let jsEventNames: Set<String> = [
+        "chatPanelOpened", "chatPanelClosed", "chatPanelMinimized", "conversationIdChanged",
+        "conversationReferenceChanged", "messageSent", "menuOpened", "menuClosed", "privacyPolicyOpened",
+        "conversationDownloaded", "conversationDeleted", "positiveMessageFeedbackGiven",
+        "negativeMessageFeedbackGiven", "positiveConversationFeedbackGiven",
+        "negativeConversationFeedbackGiven", "conversationFeedbackTextGiven", "actionLinkClicked",
+        "externalLinkClicked", "filterValuesChanged",
+    ]
+
+    private static let sdkEvents: [BoostUIEvents.Event] = [
+        .chatPanelOpened, .chatPanelClosed, .chatPanelMinimized, .conversationIdChanged, .messageSent,
+        .menuOpened, .menuClosed, .privacyPolicyOpened, .conversationDownloaded, .conversationDeleted,
+        .positiveMessageFeedbackGiven, .negativeMessageFeedbackGiven, .positiveConversationFeedbackGiven,
+        .negativeConversationFeedbackGiven, .conversationFeedbackTextGiven, .actionLinkClicked,
+        .externalLinkClicked, .conversationReferenceChanged, .filterValuesChanged,
+    ]
+
+    /// Exhaustive on purpose: a new SDK case fails to compile here. Add it to `sdkEvents` and to the
+    /// TS `BoostAIEvent` union.
+    private static func exhaustivenessGuard(_ event: BoostUIEvents.Event) {
+        switch event {
+        case .chatPanelOpened, .chatPanelClosed, .chatPanelMinimized, .conversationIdChanged,
+             .messageSent, .menuOpened, .menuClosed, .privacyPolicyOpened, .conversationDownloaded,
+             .conversationDeleted, .positiveMessageFeedbackGiven, .negativeMessageFeedbackGiven,
+             .positiveConversationFeedbackGiven, .negativeConversationFeedbackGiven,
+             .conversationFeedbackTextGiven, .actionLinkClicked, .externalLinkClicked,
+             .conversationReferenceChanged, .filterValuesChanged:
+            break
+        }
+    }
+
+    func testSDKEventRawValuesMatchTSUnion() {
+        Self.sdkEvents.forEach(Self.exhaustivenessGuard)
+        XCTAssertEqual(Set(Self.sdkEvents.map(\.rawValue)), Self.jsEventNames,
+                       "emitted names are SDK raw values and must equal the camelCase TS union")
+    }
+
+    func testEventNamesExposedToJS() {
+        let module = RNBoostAIModule()
+        XCTAssertEqual(module.supportedEvents(), [
+            "BoostAI:onMessageReceived", "BoostAI:onConfigReceived", "BoostAI:onBackendEvent",
+            "BoostAI:onError", "BoostAI:onUIEvent",
+        ])
+    }
+
+    // MARK: - Error messages
+
+    func testMessageForNSErrorUsesLocalizedDescription() {
+        let error = NSError(domain: NSURLErrorDomain, code: -1009,
+                            userInfo: [NSLocalizedDescriptionKey: "The Internet connection appears to be offline."])
+        XCTAssertEqual(RNBoostAIModule.message(for: error), "The Internet connection appears to be offline.")
+    }
+
+    func testMessageForSDKErrors() {
+        XCTAssertEqual(RNBoostAIModule.message(for: SDKError.tooLong("Max 110 characters")), "Max 110 characters")
+        XCTAssertEqual(RNBoostAIModule.message(for: SDKError.serverUnavailable), "Chat service is currently unavailable",
+                       "serverUnavailable has no description of its own and must not surface a generic Cocoa message")
+    }
+
+    // MARK: - sendFeedback mapping (1 / -1 / 0 / -2)
+
+    func testSendFeedbackRejectsUnmappedValues() {
+        // Valid values (1, -1, 0, -2) go to the network; only the synchronous rejection path is unit-testable.
+        let module = RNBoostAIModule()
+        for value in [NSNumber(value: 2), NSNumber(value: 5), NSNumber(value: -3), NSNumber(value: 0.5)] {
+            var rejection: (code: String?, message: String?)?
+            module.sendFeedback("msg-1", value: value,
+                                resolve: { _ in XCTFail("resolved for \(value)") },
+                                reject: { code, message, _ in rejection = (code, message) })
+            XCTAssertEqual(rejection?.code, "FEEDBACK_ERROR", "\(value)")
+            XCTAssertEqual(rejection?.message, "Invalid feedback value: \(value) (expected 1, -1, 0 or -2)")
+        }
+    }
+
+    // MARK: - jsonSafe (event detail / customPayload)
+
+    func testJsonSafePassesJSONValuesThroughWithKinds() {
+        let input: [String: Any] = ["id": 7, "ratio": 0.25, "on": true, "list": ["a", 1, false], "none": NSNull(),
+                                    "nested": ["deep": ["x": 1.5]]]
+        assertJSONEqual(RNBoostAIMessageConverter.jsonSafe(input), input)
+    }
+
+    func testJsonSafeTopLevelValues() {
+        // `detail` is not always a dictionary: filterValuesChanged sends [String], some events a string.
+        assertJSONEqual(RNBoostAIMessageConverter.jsonSafe(["private", "business"]), ["private", "business"])
+        XCTAssertEqual(RNBoostAIMessageConverter.jsonSafe("conv-1") as? String, "conv-1")
+        XCTAssertEqual(numberKind(RNBoostAIMessageConverter.jsonSafe(42)), .integer)
+        XCTAssertEqual(numberKind(RNBoostAIMessageConverter.jsonSafe(true)), .bool)
+        XCTAssertEqual(RNBoostAIMessageConverter.jsonSafe(URL(string: "https://example.com/a?b=1")!) as? String,
+                       "https://example.com/a?b=1")
+    }
+
+    func testJsonSafeConvertsNonJSONValues() {
+        let date = Date(timeIntervalSince1970: 1_796_120_130.123)
+        let input: [String: Any] = [
+            "url": URL(string: "https://example.com/x")!,
+            "date": date,
+            "codable": AnyCodable(["n": 1, "list": [AnyCodable("a")]]),
+            "void": () as Any,
+            "other": CGPoint(x: 1, y: 2),
+        ]
+        let out = RNBoostAIMessageConverter.jsonSafe(input) as? [String: Any]
+        XCTAssertEqual(out?["url"] as? String, "https://example.com/x")
+        XCTAssertEqual(out?["date"] as? String, "2026-12-01T10:15:30.123Z")
+        assertJSONEqual(out?["codable"], ["n": 1, "list": ["a"]] as [String: Any], path: "codable")
+        XCTAssertTrue(out?["void"] is NSNull)
+        XCTAssertTrue(out?["other"] is String)
+        XCTAssertTrue(JSONSerialization.isValidJSONObject(out ?? [:]), "bridge payload must be JSON-serialisable")
+    }
+
+    // Not unit-testable yet: `emitError` builds `["error", "code"]` inline (TS `ErrorEvent.body` is
+    // never set on iOS). Extract a pure `errorEventBody(_:) -> [String: Any]` to test it here.
+}

@@ -1,0 +1,44 @@
+# iOS native unit tests (XCTest)
+
+Unit tests for the Swift converters and module helpers in `ios/`, built as the podspec's
+`test_spec 'Tests'` and run on the iOS simulator. No network, no host app.
+
+| File | Covers |
+|---|---|
+| `TestSupport.swift` | Deep compare that tells Bool, Int and Double apart (`assertJSONEqual`, `numberKind`), key walking, SDK fixture decoding, `expectKnownFailure` (a strict `XCTExpectFailure`) |
+| `RNBoostAIConfigConverterTests.swift` | camelCase and dotted message keys, `chatServiceUnavailable`/`retry`, the customer regression (`header.filters.filterValues` + `settings.startLanguage`), colours (CSS `#RRGGBB`/`#RRGGBBAA`, invalid colours dropped), lossless round-trip per section and for a full config, `getConfig` output fed back into `setCustomConfig`, fonts/focus colours ignored, number kinds, error paths |
+| `RNBoostAIMessageConverterTests.swift` | `APIMessage` to dict: camelCase keys, `chatStatus` incl. `'unknown'`, element/link/function mapping, `payload.style`/`fullScreen`, null rule (absent key, never NSNull), number fidelity, `dateCreated` |
+| `RNBoostAIModuleHelpersTests.swift` | UI event names (SDK raw values = TS union), event names exposed to JS, `message(for:)`, `sendFeedback` rejection of unmapped values, `jsonSafe` |
+
+Known bugs are pinned with `expectKnownFailure` and a `// KNOWN BUG:` comment. The wrapper is strict:
+once the bug is fixed the test fails with "expected failure not recorded"; then delete the wrapper.
+
+## Run
+
+The example app consumes the library from the `node_modules` copy, so sync after every change:
+
+```sh
+./setup-and-tools/install-local-boostai.sh ios        # rsyncs the repo (incl. ios-tests/) + pod install
+cd RNBoostAIExample/ios
+xcodebuild test -workspace RNBoostAIExample.xcworkspace \
+  -scheme boostai-react-native-Unit-Tests \
+  -destination 'platform=iOS Simulator,name=iPhone 17e'
+```
+
+## Wiring
+
+- **Location:** `ios-tests/` at the repo root, outside the podspec's `source_files = "ios/**/*.{h,m,swift}"`
+  and outside `package.json#files`, so it is neither compiled into the library nor published to npm.
+- **Podspec:** `s.test_spec 'Tests'` with `source_files = 'ios-tests/**/*.swift'` and the `XCTest`
+  framework. A test spec inherits the parent's dependencies (BoostAI, React-Core). It is only built
+  when a Podfile asks for it, so consumers are unaffected.
+- **Example Podfile:** the pod is declared explicitly with `:testspecs => ['Tests']` *before*
+  `use_native_modules!`. Autolinking skips pods the target already declares, so there is no duplicate.
+- **Module import:** `@testable import boostai_react_native` (the pod name with `-` replaced by `_`).
+  The converters are `internal`; CocoaPods sets `ENABLE_TESTABILITY = YES` for Debug.
+- The test bundle is hostless; React and Hermes load fine without an app host.
+
+## Not covered
+
+- `emitError` builds `["error", "code"]` inline; extract a pure function to test it.
+- Command builders (`RNBoostAIResumeCommand`, START options) and anything that talks to `ChatBackend`.
