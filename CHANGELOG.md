@@ -12,7 +12,8 @@ Brings iOS and Android to feature parity with each other and with the native Boo
   `android/build.gradle`, and use compileSdk ≥ 35. See README → "Android requirements".
 - **iOS: deployment target ≥ 15.1**, Boost.ai iOS SDK `~> 1.3`. CocoaPods Trunk is read-only (last
   `BoostAI` there: 1.3.4); pin newer SDK releases to the git tag in your Podfile (README → "iOS requirements").
-- **React Native ≥ 0.76 with the New Architecture** (peer dependency updated).
+- **React Native ≥ 0.83 with the New Architecture** (peer dependency updated). Older versions cannot build the
+  module: React Native's codegen before 0.83 turns the `delete()` method into a C++ method named `delete`.
 - **iOS message payloads use camelCase keys** (e.g. `postedId`), matching the TypeScript types and
   Android. 1.0.0 emitted snake_case keys on iOS.
 - **Android UI event names are camelCase** (`chatPanelOpened`), matching the TypeScript `BoostAIEvent`

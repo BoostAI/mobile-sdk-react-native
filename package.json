@@ -51,7 +51,7 @@
   "license": "GPL-3.0",
   "peerDependencies": {
     "react": "*",
-    "react-native": ">=0.76.0"
+    "react-native": ">=0.83.0"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.7",

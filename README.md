@@ -16,7 +16,7 @@ React Native wrapper for Boost.ai SDK.
 npm install @boostai/mobile-sdk-react-native
 ```
 
-**Requirements:** React Native ≥ 0.76 with the New Architecture enabled (tested with 0.83).
+**Requirements:** React Native ≥ 0.83 with the New Architecture enabled (tested with 0.83).
 
 ### iOS requirements
 
