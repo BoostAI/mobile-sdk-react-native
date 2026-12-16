@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased
+
+React Native 0.89 support. The library and the example app were moved from React Native 0.83 to 0.89.1.
+
+### Breaking / upgrade notes
+
+- **React Native ≥ 0.83** (was ≥ 0.76, which never worked). React Native's codegen before 0.83 generates
+  the TurboModule's `delete()` method as a C++ method named `delete`, a reserved word, so iOS and Android
+  builds fail on 0.80–0.82 (checked with 0.80.3; the generator is the same up to 0.82.1). Verified: 0.89.1
+  (all test layers) and 0.83.10 (install, type-check, iOS and Android Debug build).
+- The codegen specs import `codegenNativeComponent` and `CodegenTypes` from `react-native` instead of deep
+  `react-native/Libraries/...` paths, which RN 0.89's TypeScript types no longer resolve. The generated
+  codegen schema is unchanged.
+- **Android:** React Native 0.89 apps need no Kotlin change: the template's Kotlin 2.3.21 meets the
+  SDK's **Kotlin ≥ 2.3.0** requirement. Apps on RN 0.83–0.88 still have to set `kotlinVersion` and a
+  versioned `kotlin-gradle-plugin` (README → "Android requirements"). The library's fallbacks when the
+  app sets nothing are now compileSdk/targetSdk 37 and Kotlin 2.3.21 (RN 0.89's defaults); its standalone
+  build uses AGP 9.2.1. The library no longer calls `getDefaultProguardFile('proguard-android.txt')`,
+  which AGP 9 rejects.
+- **iOS:** deployment target unchanged (15.1, the same as React Native 0.89).
+- **Jest:** `lib/` now contains the TypeScript source of the native component specs (`*NativeComponent.ts`),
+  because react-native-builder-bob 0.44 keeps them for codegen. Jest setups that import this package
+  must transform it (README → "Jest").
+
+### Changed
+
+- Dev tooling: react-native 0.89.1, react 19.3.0, `@react-native/*` 0.89.1, `@react-native/jest-preset`
+  (replaces the `react-native` Jest preset), react-native-builder-bob 0.20 → 0.44 (its JSX output now uses
+  the automatic runtime), TypeScript 6, `@testing-library/react-native` 14 (async APIs, `test-renderer`),
+  ESLint 9 with `@react-native/eslint-config/flat` (no FlatCompat or overrides).
+- `NativeEventEmitter` is typed with the event payloads, as RN 0.89's types require.
+- XCTest spec: depends on `hermes-engine`, because React Native 0.89's prebuilt `React.framework` links
+  `hermesvm.framework` and the hostless test bundle must embed it.
+- Example app: React Native 0.89.1 template (Gradle 9.4.1, AGP 9.2.1, compileSdk/targetSdk 37,
+  edge-to-edge, `SceneDelegate` as in the template, prebuilt React Native core on iOS),
+  react-native-safe-area-context 5.11.1. The Podfile `fmt` patch for Xcode 26 is gone: RN 0.89 uses
+  prebuilt dependencies with fmt 12.1.
+
 ## 1.1.0
 
 Brings iOS and Android to feature parity with each other and with the native Boost.ai SDKs

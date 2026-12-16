@@ -16,7 +16,10 @@ React Native wrapper for Boost.ai SDK.
 npm install @boostai/mobile-sdk-react-native
 ```
 
-**Requirements:** React Native ≥ 0.76 with the New Architecture enabled (tested with 0.83).
+**Requirements:** React Native ≥ 0.83 with the New Architecture enabled. Tested with 0.89.1 (all test
+layers on iOS and Android); 0.83.10 was verified to install, type-check and build (iOS and Android Debug).
+Older versions cannot build the module: their codegen turns the spec's `delete()` method into a C++
+method named `delete`, a reserved word (RN 0.80–0.82 checked; fixed in RN 0.83's codegen).
 
 ### iOS requirements
 
@@ -32,12 +35,13 @@ pod 'BoostAI', :git => 'https://github.com/BoostAI/mobile-sdk-ios.git', :tag => 
 ### Android requirements
 
 The bundled Boost.ai Android SDK (1.3.x) is compiled with Kotlin 2.4, so the app must build with
-**Kotlin ≥ 2.3.0** and **compileSdk ≥ 35** (36 recommended, which is what the SDK targets).
-With an older Kotlin (e.g. React Native's default 2.1.20) the build fails with
+**Kotlin ≥ 2.3.0** and **compileSdk ≥ 35**. With an older Kotlin the build fails with
 `Module was compiled with an incompatible version of Kotlin. The binary version of its metadata is 2.4.0, expected version is 2.1.0`.
 
-Set both the version and the Kotlin Gradle plugin in `android/build.gradle` — React Native's
-template leaves the plugin unversioned, which pins it to React Native's own Kotlin version:
+- **React Native ≥ 0.89:** nothing to do. Its template already uses Kotlin 2.3.21 and compileSdk 37.
+- **React Native 0.83–0.88** (default Kotlin 2.1.20 or 2.2.0): set both the version and the Kotlin
+  Gradle plugin in `android/build.gradle`. React Native's template leaves the plugin unversioned, which
+  pins it to React Native's own Kotlin version:
 
 ```groovy
 buildscript {
@@ -53,6 +57,26 @@ buildscript {
     }
 }
 ```
+
+### Jest
+
+`lib/` contains the TypeScript source of the two native component specs (`*NativeComponent.ts`), which
+React Native's codegen reads. If your Jest tests import this package, let Jest transform it, e.g. with
+React Native 0.89's `@react-native/jest-preset`:
+
+```js
+const { transformIgnorePatterns: [presetPattern] } = require('@react-native/jest-preset');
+
+module.exports = {
+  preset: '@react-native/jest-preset',
+  transformIgnorePatterns: [
+    presetPattern.replace('node_modules/(?!', 'node_modules/(?!@boostai/mobile-sdk-react-native/|'),
+  ],
+};
+```
+
+The native module itself is not available in Jest: mock `TurboModuleRegistry.getEnforcing('BoostAI')`
+(see `RNBoostAIExample/jest.setup.ts`).
 
 ## Quick Start
 
