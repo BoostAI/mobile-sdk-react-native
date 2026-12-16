@@ -29,7 +29,7 @@
     "test": "jest",
     "test:types": "tsc -p src/__tests__/tsconfig.json",
     "typescript": "tsc --noEmit",
-    "lint": "eslint \"**/*.{js,ts,tsx}\"",
+    "lint": "eslint .",
     "prepare": "bob build"
   },
   "keywords": [
@@ -54,8 +54,9 @@
     "react-native": ">=0.76.0"
   },
   "devDependencies": {
-    "@react-native-community/eslint-config": "^3.0.0",
+    "@eslint/eslintrc": "^3.3.7",
     "@react-native/babel-preset": "0.83.1",
+    "@react-native/eslint-config": "0.83.1",
     "@testing-library/react-native": "^13.3.3",
     "@types/jest": "^29.5.14",
     "@types/react": "^19.2.7",
@@ -95,5 +96,9 @@
   },
   "dependencies": {
     "@babel/runtime": "^7.28.4"
+  },
+  "overrides": {
+    "eslint-plugin-ft-flow": "^3.0.11",
+    "eslint-plugin-react-native": "^5.0.0"
   }
 }

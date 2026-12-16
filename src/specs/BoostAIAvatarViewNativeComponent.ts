@@ -5,6 +5,8 @@
 
 import type {ViewProps} from 'react-native';
 import type {HostComponent} from 'react-native';
+// The top-level `codegenNativeComponent` export only exists from RN 0.80; the peer range starts at 0.76.
+// eslint-disable-next-line @react-native/no-deep-imports
 import codegenNativeComponent from 'react-native/Libraries/Utilities/codegenNativeComponent';
 import type {WithDefault} from 'react-native/Libraries/Types/CodegenTypes';
 

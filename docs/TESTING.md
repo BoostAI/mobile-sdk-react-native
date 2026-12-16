@@ -21,12 +21,15 @@ class of bug is caught at the cheapest layer that can see it.
 npm test               # jest
 npm run test:types     # type-check the tests (src/__tests__/tsconfig.json)
 npm run typescript     # type-check the library (tests excluded)
+npm run lint           # ESLint 9, eslint.config.js (@react-native/eslint-config 0.83 via FlatCompat)
 ```
 
 * Config: `jest.config.js` (preset `react-native`, RN 0.83). Babel options are inline
   (`@react-native/babel-preset`, includes the codegen plugin for `*NativeComponent.ts`), so the tests do
-  not depend on the root `babel.config.js` (which references the uninstalled
-  `metro-react-native-babel-preset` and is not used by `bob build`).
+  not depend on the root `babel.config.js`. That file uses the same preset; `bob build` ignores it
+  (`configFile: false`), and the lint's Babel parser reads it for `.js` files.
+* Lint covers the repo root and `src/` (tests included); `lib/`, `references/` and `RNBoostAIExample/`
+  are ignored (the example has its own `npm run lint`).
 * The TurboModule is mocked at `TurboModuleRegistry.getEnforcing('BoostAI')`
   (`src/__tests__/__support__/setup.ts` → `nativeBoostAIMock.ts`, typed as `jest.Mocked<Spec>`).
   Everything else is real, including `NativeEventEmitter`, so event tests go through
