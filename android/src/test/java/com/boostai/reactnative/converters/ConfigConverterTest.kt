@@ -380,6 +380,24 @@ class ConfigConverterTest {
         assertNull(ConfigConverter.getFontResource("Blank"))
     }
 
+    @Test
+    fun configFont_unregisteredName_warnsAndKeepsTheDefault_likeIos() {
+        val config = decode("chatPanel" to mapOf("styling" to mapOf("fonts" to mapOf(
+            "bodyFont" to "BrandSans",
+            "headlineFont" to "NotRegistered",
+            "footnoteFont" to " ",
+        ))))
+        val fonts = config.chatPanel!!.styling!!.fonts!!
+        assertEquals(BRAND_SANS, fonts.bodyFont)
+        assertNull(fonts.headlineFont)
+        assertNull(fonts.footnoteFont)
+        assertNull(fonts.menuItemFont)
+        // One warning, naming the key and the value; blank and absent names are not warned about
+        assertEquals(1, logs.size)
+        assertTrue(logs.single().contains("fonts.headlineFont"))
+        assertTrue(logs.single().contains("\"NotRegistered\""))
+    }
+
     // ---------- enums & numbers ----------
 
     @Test

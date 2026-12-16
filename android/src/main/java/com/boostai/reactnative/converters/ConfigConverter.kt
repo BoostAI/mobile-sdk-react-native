@@ -412,11 +412,24 @@ object ConfigConverter {
 
     private fun toFonts(map: ReadableMap): Fonts {
         return Fonts(
-            bodyFont = getFontResource(map.getStringOrNull("bodyFont")),
-            headlineFont = getFontResource(map.getStringOrNull("headlineFont")),
-            footnoteFont = getFontResource(map.getStringOrNull("footnoteFont")),
-            menuItemFont = getFontResource(map.getStringOrNull("menuItemFont"))
+            bodyFont = configFont(map, "bodyFont"),
+            headlineFont = configFont(map, "headlineFont"),
+            footnoteFont = configFont(map, "footnoteFont"),
+            menuItemFont = configFont(map, "menuItemFont")
         )
+    }
+
+    /**
+     * The font registered under the name `fonts[key]` names. An unregistered name keeps the SDK
+     * default with a warning, like iOS does for a name that resolves to no installed font.
+     */
+    @FontRes
+    private fun configFont(fonts: ReadableMap, key: String): Int? {
+        val name = fonts.getStringOrNull(key)?.takeIf { it.isNotBlank() } ?: return null
+        return getFontResource(name) ?: run {
+            Log.w(TAG, "Ignoring chatPanel.styling.fonts.$key = \"$name\": no font registered under that name (BoostAI.registerFont); using the default font")
+            null
+        }
     }
 
     private fun fontsToMap(fonts: Fonts): WritableMap {

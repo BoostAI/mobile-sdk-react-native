@@ -7,11 +7,17 @@
 //   - event names match the JS NativeEventEmitter names;
 //   - UI events use the camelCase TS `BoostAIEvent` names (the SDK enum constants) and are forwarded by
 //     the module itself (so modal/avatar users get them too), with JSON-shaped details;
+//   - backend events have no `detail` key when the SDK passes none;
+//   - an `externalLinkClicked` the SDK publishes for a link setUrlHandling intercepted is dropped
+//     (onUrlIntercepted reports it), as on iOS;
+//   - URL handling is JS state: a new module starts without it, invalidate resets its own;
 //   - onError always carries a non-empty `error` and `code: "BACKEND_ERROR"` (same as iOS), plus `body`
 //     for SDKSerializationException.
 package com.boostai.reactnative
 
 import com.boostai.reactnative.events.EventEmitter
+import com.boostai.reactnative.panels.UrlHandling
+import com.boostai.reactnative.panels.UrlHandlingConfig
 import com.boostai.reactnative.testutil.stubArgumentsWithJavaOnly
 import com.boostai.reactnative.testutil.toPlain
 import com.facebook.react.bridge.ReactApplicationContext
@@ -21,6 +27,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.unmockkAll
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import no.boostai.sdk.ChatBackend.ChatBackend
 import no.boostai.sdk.ChatBackend.Objects.ChatConfig
 import no.boostai.sdk.ChatBackend.Objects.Response.APIMessage
@@ -127,15 +134,56 @@ class BoostAIModuleEventsTest {
     fun backendEvent_forwardsTypeAndDetailShape() {
         module.onBackendEventReceived(ChatBackend, "setFilterValues", Json.parseToJsonElement("""{"filterValue":"customer-x","n":2}"""))
         module.onBackendEventReceived(ChatBackend, "noDetail", null)
+        module.onBackendEventReceived(ChatBackend, "jsonNullDetail", JsonNull)
 
         val events = emitted.filter { it.first == EventEmitter.EVENT_BACKEND_EVENT }.map { it.second }
         assertEquals(
             listOf(
                 mapOf("type" to "setFilterValues", "detail" to mapOf("filterValue" to "customer-x", "n" to 2.0)),
-                mapOf("type" to "noDetail", "detail" to null),
+                // No `detail` key at all when there is none (same as iOS)
+                mapOf("type" to "noDetail"),
+                mapOf("type" to "jsonNullDetail"),
             ),
             events,
         )
+    }
+
+    @Test
+    fun externalLinkClicked_forALinkInterceptedInTheSameTap_isNotForwarded() {
+        val owner = Any()
+        UrlHandling.postToMainLoop = {} // keep the tap's interception for the whole test
+        try {
+            UrlHandling.set(UrlHandlingConfig.fromMap(mapOf("interceptPatterns" to listOf("vg\\.no"))), owner)
+            // What the SDK's link button does: ask the delegate, then publish externalLinkClicked
+            UrlHandling.shouldOpen("https://vg.no/")
+            BoostUIEvents.notifyObservers(BoostUIEvents.Event.externalLinkClicked, "https://vg.no/")
+            // A link that was opened is still reported
+            BoostUIEvents.notifyObservers(BoostUIEvents.Event.externalLinkClicked, "https://boost.ai/")
+
+            assertEquals(listOf(mapOf("url" to "https://vg.no/")), emitted.filter { it.first == EventEmitter.EVENT_URL_INTERCEPTED }.map { it.second })
+            assertEquals(
+                mapOf("event" to "externalLinkClicked", "detail" to "https://boost.ai/"),
+                single(EventEmitter.EVENT_UI_EVENT),
+            )
+        } finally {
+            UrlHandling.set(null, null)
+            UrlHandling.postToMainLoop = { task -> android.os.Handler(android.os.Looper.getMainLooper()).post(task) }
+        }
+    }
+
+    @Test
+    fun reload_resetsTheUrlHandlingItsRuntimeSet() {
+        module.setUrlHandling(com.boostai.reactnative.testutil.jsMap("interceptPatterns" to listOf("vg\\.no")))
+        assertFalse(UrlHandling.shouldOpen("https://vg.no/"))
+        module.invalidate()
+        assertTrue(UrlHandling.shouldOpen("https://vg.no/"))
+    }
+
+    @Test
+    fun newModule_startsWithoutUrlHandling() {
+        UrlHandling.set(UrlHandlingConfig.fromMap(mapOf("interceptPatterns" to listOf("vg\\.no"))), Any())
+        BoostAIModule(context).invalidate()
+        assertTrue(UrlHandling.shouldOpen("https://vg.no/"))
     }
 
     @Test

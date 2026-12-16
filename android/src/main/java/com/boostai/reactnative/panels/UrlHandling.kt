@@ -1,6 +1,8 @@
 package com.boostai.reactnative.panels
 
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import no.boostai.sdk.UI.ChatResponseViewURLHandlingDelegate
 
@@ -57,10 +59,37 @@ object UrlHandling {
 
     /** null = SDK defaults: every link is opened, nothing intercepted. */
     var config: UrlHandlingConfig? = null
+        private set
+
+    /** Who set [config]: a JS reload clears it, unless the new runtime already set its own. */
+    private var configOwner: Any? = null
 
     /** Receives intercepted URLs; set by the module, which emits `BoostAI:onUrlIntercepted`. */
     private var interceptedListener: ((String) -> Unit)? = null
     private var listenerOwner: Any? = null
+
+    /**
+     * The URL intercepted in the tap being handled right now. SDK 1.3.2's link buttons publish
+     * `externalLinkClicked` right after asking [shouldOpen], whatever the answer
+     * (`ChatMessageButtonView.onTapped`), so an intercepted link would also be reported as
+     * clicked; the module drops that event (see [consumeInterceptedLinkEvent]). Cleared on the
+     * next main-loop turn, so it never matches a later tap.
+     */
+    private var interceptedInThisTap: String? = null
+
+    /** Runs a task on the next main-loop turn; replaceable in tests. */
+    internal var postToMainLoop: (() -> Unit) -> Unit = { task -> mainHandler.post(task) }
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
+    fun set(config: UrlHandlingConfig?, owner: Any?) {
+        this.config = config
+        configOwner = owner
+    }
+
+    /** Back to the SDK defaults if [owner] set the current config (JS reload). */
+    fun resetIfOwnedBy(owner: Any) {
+        if (configOwner === owner) set(null, null)
+    }
 
     fun setInterceptedListener(owner: Any, listener: (String) -> Unit) {
         listenerOwner = owner
@@ -76,8 +105,21 @@ object UrlHandling {
     /** Whether the SDK should open [url]; an intercepted URL is reported instead. */
     fun shouldOpen(url: String): Boolean {
         if (config?.intercepts(url) != true) return true
+        interceptedInThisTap = url
+        postToMainLoop { if (interceptedInThisTap == url) interceptedInThisTap = null }
         interceptedListener?.invoke(url)
         return false
+    }
+
+    /**
+     * Whether an `externalLinkClicked` event with [url] as its detail is the SDK reporting the
+     * link [shouldOpen] just intercepted. Such an event is not forwarded to JS (iOS reports an
+     * intercepted link only through `onUrlIntercepted`); consumed, so it matches once.
+     */
+    fun consumeInterceptedLinkEvent(url: Any?): Boolean {
+        if (url == null || url != interceptedInThisTap) return false
+        interceptedInThisTap = null
+        return true
     }
 }
 

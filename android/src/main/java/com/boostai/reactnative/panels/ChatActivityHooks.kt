@@ -5,15 +5,22 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.View
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import com.boostai.reactnative.elements.ElementRenderer
 import com.boostai.reactnative.elements.ElementRendererDelegate
 import com.facebook.react.ReactApplication
+import no.boostai.sdk.ChatBackend.ChatBackend
 import no.boostai.sdk.ChatBackend.Objects.ChatConfig
 import no.boostai.sdk.UI.ChatViewActivity
 import no.boostai.sdk.UI.ChatViewFragment
+import no.boostai.sdk.UI.Events.BoostUIEvents
 import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 
 /**
  * Wires the SDK's own [ChatViewActivity] (opened by `openChatModal` and `BoostAIAvatarView`) into
@@ -37,10 +44,19 @@ import java.lang.ref.WeakReference
  *   `onPause`, before the React Native activity resumes it (also when the renderer is set while
  *   the chat is already open). Without a renderer nothing changes: the app's JS stays paused (and
  *   `AppState` reports `background`) while the chat is open.
+ * - **Leaving the chat.** The SDK publishes `chatPanelClosed` / `chatPanelMinimized` only from
+ *   its close and minimize buttons; system Back (the only way out with `isDialog: false`)
+ *   finishes the activity silently. When a chat activity finishes without either event, this
+ *   publishes `chatPanelClosed` and suspends polling, like the SDK's close. A minimize keeps
+ *   human-chat polling running, as on iOS (the SDK's `onPause` suspends it; it is allowed again
+ *   and restarted in human chat once that pause is done). Close keeps the suspension.
+ * - **One chat per avatar.** [launchChat] tags the intent so a launcher (the avatar) can ask
+ *   [isChatOpen] and ignore taps while the chat it opened is still open.
  */
-internal object ChatActivityHooks : Application.ActivityLifecycleCallbacks {
+internal object ChatActivityHooks : Application.ActivityLifecycleCallbacks, BoostUIEvents.Observer {
 
     private const val EXTRA_START_CONVERSATION_ON_LOAD = "com.boostai.reactnative.startConversationOnLoad"
+    private const val EXTRA_LAUNCH_TOKEN = "com.boostai.reactnative.launchToken"
 
     private var installed = false
 
@@ -50,12 +66,69 @@ internal object ChatActivityHooks : Application.ActivityLifecycleCallbacks {
     /** The chat activity in the resumed state, if any. */
     private var resumedChat: WeakReference<Activity>? = null
 
+    /** Close/minimize the SDK UI of a chat activity published, until that activity finishes. */
+    private val panelEvents = WeakHashMap<Activity, BoostUIEvents.Event>()
+
+    /** Chat activities whose finish was handled (it is seen from onPause and onDestroy). */
+    private val finishedChats = WeakHashMap<Activity, Boolean>()
+
+    /** Set while an embedded `BoostAIChatView` publishes close/minimize: not a chat activity's. */
+    private var publishingEmbeddedPanelEvent = false
+
+    internal val launches = ChatLaunches()
+
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
     @Synchronized
     fun install(context: Context) {
         if (installed) return
         val application = context.applicationContext as? Application ?: return
         application.registerActivityLifecycleCallbacks(this)
+        // BoostUIEvents keeps a weak reference; this object is never collected
+        BoostUIEvents.addObserver(this)
         installed = true
+    }
+
+    /**
+     * Open the SDK's chat activity from [activity] like [chatIntent], tagged with [launchToken]
+     * so that [isChatOpen] can tell whether it is still open.
+     */
+    fun launchChat(
+        activity: Activity,
+        customConfig: ChatConfig?,
+        isDialog: Boolean,
+        startConversationOnLoad: Boolean,
+        launchToken: String
+    ) {
+        val intent = chatIntent(activity, customConfig, isDialog, startConversationOnLoad)
+            .putExtra(EXTRA_LAUNCH_TOKEN, launchToken)
+        activity.startActivity(intent)
+        launches.launched(launchToken, SystemClock.uptimeMillis())
+    }
+
+    /** Whether the chat launched with [launchToken] is opening or open (not finishing). */
+    fun isChatOpen(launchToken: String): Boolean = launches.isOpen(launchToken, SystemClock.uptimeMillis())
+
+    /**
+     * Publish an embedded `BoostAIChatView`'s close/minimize. It is not attributed to a chat
+     * activity that happens to be resumed (a view command sent from JS while one is open).
+     */
+    fun publishEmbeddedPanelEvent(event: BoostUIEvents.Event) {
+        publishingEmbeddedPanelEvent = true
+        try {
+            BoostUIEvents.notifyObservers(event)
+        } finally {
+            publishingEmbeddedPanelEvent = false
+        }
+    }
+
+    override fun onUIEventReceived(event: BoostUIEvents.Event, detail: Any?) {
+        if (event != BoostUIEvents.Event.chatPanelClosed && event != BoostUIEvents.Event.chatPanelMinimized) return
+        if (publishingEmbeddedPanelEvent) return
+        // The SDK's close/minimize buttons belong to the chat activity on screen. Its close paths
+        // publish right before or right after finish(); its pause comes later either way.
+        val chat = resumedChat?.get() ?: return
+        panelEvents[chat] = event
     }
 
     /** The intent that opens the SDK's chat activity, as the SDK's avatar builds it, plus our options. */
@@ -84,6 +157,7 @@ internal object ChatActivityHooks : Application.ActivityLifecycleCallbacks {
         if (!chat.intent.getBooleanExtra(EXTRA_START_CONVERSATION_ON_LOAD, true)) {
             chat.supportFragmentManager.registerFragmentLifecycleCallbacks(deferredStart, false)
         }
+        chat.intent.getStringExtra(EXTRA_LAUNCH_TOKEN)?.let { launches.created(it, chat) }
     }
 
     /** Applies `startConversationOnLoad: false` to a chat activity's panel, see the class docs. */
@@ -92,6 +166,11 @@ internal object ChatActivityHooks : Application.ActivityLifecycleCallbacks {
             val panel = f as? ChatViewFragment ?: return
             panel.startConversationOnLoad = false
             PanelStarts.register(panel)
+        }
+
+        override fun onFragmentViewCreated(fm: FragmentManager, f: Fragment, v: View, savedInstanceState: Bundle?) {
+            // After the SDK's onViewCreated, which may have replayed (and unblocked) the panel
+            (f as? ChatViewFragment)?.let { PanelStarts.blockIfWaiting(it) }
         }
 
         override fun onFragmentDestroyed(fm: FragmentManager, f: Fragment) {
@@ -106,10 +185,33 @@ internal object ChatActivityHooks : Application.ActivityLifecycleCallbacks {
     }
 
     override fun onActivityPaused(activity: Activity) {
+        if (activity !is ChatViewActivity) return
         if (resumedChat?.get() === activity) resumedChat = null
+        if (activity.isFinishing) onChatFinishing(activity)
         if (hostResumedFor?.get() !== activity) return
         hostResumedFor = null
         (activity.applicationContext as? ReactApplication)?.reactHost?.onHostPause(activity)
+    }
+
+    /** Once per chat activity, when it finishes; see the class docs (leaving the chat). */
+    private fun onChatFinishing(chat: Activity) {
+        if (finishedChats.put(chat, true) != null) return
+        chat.intent.getStringExtra(EXTRA_LAUNCH_TOKEN)?.let { launches.finished(it) }
+        when (panelEvents.remove(chat)) {
+            BoostUIEvents.Event.chatPanelClosed -> {} // the SDK's close also suspended polling
+            BoostUIEvents.Event.chatPanelMinimized -> {
+                // Posted: called from Activity.onPause, before the chat fragment's onPause
+                // suspends polling
+                mainHandler.post {
+                    ChatBackend.allowPolling()
+                    if (ChatBackend.isInHumanChat) ChatBackend.startPolling()
+                }
+            }
+            else -> {
+                ChatBackend.suspendPolling()
+                BoostUIEvents.notifyObservers(BoostUIEvents.Event.chatPanelClosed)
+            }
+        }
     }
 
     /**
@@ -130,5 +232,45 @@ internal object ChatActivityHooks : Application.ActivityLifecycleCallbacks {
 
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
 
-    override fun onActivityDestroyed(activity: Activity) {}
+    override fun onActivityDestroyed(activity: Activity) {
+        // A chat finished before it was ever resumed (no onPause)
+        if (activity is ChatViewActivity && activity.isFinishing) onChatFinishing(activity)
+    }
+}
+
+/**
+ * Chat activities opened through [ChatActivityHooks.launchChat], by launch token: launched (the
+ * activity is not created yet), then created, until the activity finishes. A launch whose
+ * activity never appears stops counting after [launchTimeoutMs]. Main thread only.
+ */
+internal class ChatLaunches(private val launchTimeoutMs: Long = 10_000) {
+
+    private class Launch(val launchedAt: Long, var activity: WeakReference<Activity>? = null)
+
+    private val launches = HashMap<String, Launch>()
+
+    fun launched(token: String, now: Long) {
+        launches[token] = Launch(now)
+    }
+
+    /** Also after a recreation (rotation): the new instance carries the same intent. */
+    fun created(token: String, activity: Activity) {
+        launches[token]?.activity = WeakReference(activity)
+    }
+
+    fun finished(token: String) {
+        launches.remove(token)
+    }
+
+    fun isOpen(token: String, now: Long): Boolean {
+        val launch = launches[token] ?: return false
+        val activity = launch.activity
+        if (activity == null) {
+            if (now - launch.launchedAt < launchTimeoutMs) return true
+            launches.remove(token)
+            return false
+        }
+        // A collected instance without a finish was recreated (rotation); the new one re-attaches
+        return activity.get()?.let { !it.isFinishing } ?: false
+    }
 }

@@ -18,6 +18,7 @@ import com.boostai.reactnative.panels.UrlHandlingConfig
 import com.facebook.react.bridge.*
 import com.facebook.react.module.annotations.ReactModule
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import no.boostai.sdk.ChatBackend.ChatBackend
 import no.boostai.sdk.ChatBackend.Objects.Response.APIMessage
 import no.boostai.sdk.ChatBackend.Objects.ChatConfig
@@ -26,6 +27,7 @@ import no.boostai.sdk.ChatBackend.Objects.CommandStart
 import no.boostai.sdk.ChatBackend.Objects.FeedbackValue
 import no.boostai.sdk.ChatBackend.Objects.FileUpload
 import no.boostai.sdk.ChatBackend.Objects.File as BoostFile
+import no.boostai.sdk.ChatBackend.Objects.Response.SDKException
 import no.boostai.sdk.ChatBackend.Objects.Response.SDKSerializationException
 import no.boostai.sdk.UI.Events.BoostUIEvents
 import java.util.UUID
@@ -52,6 +54,13 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     companion object {
         const val NAME = "BoostAI"
         private const val TAG = "BoostAIModule"
+
+        /** The iOS SDK's message for a text over `maxInputChars` (`SDKError.tooLong`). */
+        internal const val MESSAGE_TOO_LONG = "Too many characters in message"
+
+        /** The first of [values] that is not blank, trimmed (fallback chains of config values). */
+        internal fun firstNonBlank(vararg values: String?): String? =
+            values.firstNotNullOfOrNull { it?.trim()?.takeIf(String::isNotEmpty) }
     }
 
     override fun getName(): String = NAME
@@ -67,6 +76,12 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
         // Wires the SDK's own ChatViewActivity (openChatModal, BoostAIAvatarView) into the
         // wrapper (element renderer, URL handling, deferred start); once per process
         ChatActivityHooks.install(reactContext)
+        // Element renderer and URL handling are JS state; a runtime starts without them (a JS
+        // reload must not inherit the previous runtime's, same as iOS). See also invalidate().
+        runOnMainThread {
+            ElementRenderer.clear()
+            UrlHandling.set(null, null)
+        }
         UrlHandling.setInterceptedListener(this) { url ->
             val params = Arguments.createMap()
             params.putString("url", url)
@@ -82,7 +97,10 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
         BoostUIEvents.removeObserver(this)
         // The component was registered in this JS runtime: after a reload it no longer exists
         // until the new runtime calls setElementRenderer again
-        runOnMainThread { ElementRenderer.clearIfOwnedBy(this) }
+        runOnMainThread {
+            ElementRenderer.clearIfOwnedBy(this)
+            UrlHandling.resetIfOwnedBy(this)
+        }
         UrlHandling.removeInterceptedListener(this)
     }
 
@@ -110,7 +128,8 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     override fun onBackendEventReceived(backend: ChatBackend, type: String, detail: JsonElement?) {
         val params = Arguments.createMap()
         params.putString("type", type)
-        MessageConverter.putJsonValue(params, "detail", detail)
+        // No `detail` key when there is none (same as iOS)
+        if (detail != null && detail !is JsonNull) MessageConverter.putJsonValue(params, "detail", detail)
         eventEmitter.sendEvent(EventEmitter.EVENT_BACKEND_EVENT, params)
     }
 
@@ -124,6 +143,9 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     }
 
     override fun onUIEventReceived(event: BoostUIEvents.Event, detail: Any?) {
+        // An intercepted link is reported through onUrlIntercepted only, as on iOS; SDK 1.3.2's
+        // link buttons publish externalLinkClicked for it anyway (see UrlHandling)
+        if (event == BoostUIEvents.Event.externalLinkClicked && UrlHandling.consumeInterceptedLinkEvent(detail)) return
         val params = Arguments.createMap()
         // Enum constants are already the camelCase names of the TS `BoostAIEvent` union
         params.putString("event", event.name)
@@ -231,14 +253,16 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     }
 
     override fun registerFont(name: String, resourceId: Double) {
-        ConfigConverter.registerFont(name, resourceId.toInt())
+        guarded("registerFont") { ConfigConverter.registerFont(name, resourceId.toInt()) }
     }
 
     /** Register the host app's `res/font/<fontName>` under [name]; unknown fonts are ignored with a warning. */
     override fun registerFontName(name: String, fontName: String) {
-        val context = reactApplicationContext
-        ConfigConverter.registerFontName(name, fontName) {
-            context.resources.getIdentifier(it, "font", context.packageName)
+        guarded("registerFontName") {
+            val context = reactApplicationContext
+            ConfigConverter.registerFontName(name, fontName) {
+                context.resources.getIdentifier(it, "font", context.packageName)
+            }
         }
     }
 
@@ -246,15 +270,15 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
      * Render matching message elements with a React Native component in every chat panel the
      * wrapper creates (see [ElementRenderer]); `null` stops it for elements rendered from now on.
      */
-    override fun setElementRenderer(config: ReadableMap?) {
+    override fun setElementRenderer(config: ReadableMap?) = guarded("setElementRenderer") {
         // Read the map before returning; the registry is only touched on the main thread, where
         // the chat panels consult it
         val parsed = config?.let { ElementRendererConfig.fromMap(it.toHashMap()) }
         if (config != null && parsed == null) {
             Log.w(TAG, "setElementRenderer: ignoring a config without a componentName")
-            return
+            return@guarded
         }
-        runOnMainThread {
+        runOnMainThreadGuarded("setElementRenderer") {
             if (parsed == null) {
                 ElementRenderer.clear()
             } else {
@@ -266,14 +290,15 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
 
     // ==================== Backend properties ====================
 
-    override fun setCustomPayload(payload: ReadableMap?) {
-        runOnMainThread { ChatBackend.customPayload = JsonConverter.readableMapToJson(payload) }
+    override fun setCustomPayload(payload: ReadableMap?) = guarded("setCustomPayload") {
+        // Converted here: the bridge map must be read before the method returns
+        val json = JsonConverter.readableMapToJson(payload)
+        runOnMainThread { ChatBackend.customPayload = json }
     }
 
-    override fun setFilterValues(values: ReadableArray?) {
-        runOnMainThread {
-            applyFilterValuesFromJs(values?.toArrayList()?.mapNotNull { it as? String })
-        }
+    override fun setFilterValues(values: ReadableArray?) = guarded("setFilterValues") {
+        val list = values?.toArrayList()?.mapNotNull { it as? String }
+        runOnMainThread { applyFilterValuesFromJs(list) }
     }
 
     /**
@@ -396,6 +421,16 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     override fun sendMessage(text: String, promise: Promise) {
         runOnMainThread {
             try {
+                // The iOS SDK refuses a message over the limit (and publishes the error to its
+                // observers: open panels, BoostAI:onError); Android's only enforces it in its
+                // composer. Same limit as the composer: ChatBackend.maxInputChars (backend state,
+                // setMaxInputChars or the SDK default), counted in UTF-16 units.
+                if (text.length > ChatBackend.maxInputChars) {
+                    val error = SDKException(MESSAGE_TOO_LONG)
+                    ChatBackend.publishResponse(null, error)
+                    rejectWithException(promise, "SEND_ERROR", error)
+                    return@runOnMainThread
+                }
                 ChatBackend.message(text, createMessageResponseListener(promise, "SEND_ERROR"))
             } catch (e: Exception) {
                 rejectWithException(promise, "SEND_ERROR", e)
@@ -575,11 +610,15 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
      */
     override fun sendFiles(filesArray: ReadableArray, message: String?, promise: Promise) {
         // The headless bridge may not have the endpoint set yet (it is normally applied by
-        // ChatViewFragment); fall back to the resolved/custom config.
-        val endpoint = ChatBackend.fileUploadServiceEndpointUrl
-            ?: ChatBackend.config?.chatPanel?.settings?.fileUploadServiceEndpointUrl
-            ?: ChatBackend.customConfig?.chatPanel?.settings?.fileUploadServiceEndpointUrl
-        if (endpoint.isNullOrBlank()) {
+        // ChatViewFragment); fall back to the resolved/custom config. Same order as iOS.
+        val serverSettings = ChatBackend.config?.chatPanel?.settings
+        val customSettings = ChatBackend.customConfig?.chatPanel?.settings
+        val endpoint = firstNonBlank(
+            ChatBackend.fileUploadServiceEndpointUrl,
+            serverSettings?.fileUploadServiceEndpointUrl,
+            customSettings?.fileUploadServiceEndpointUrl
+        )
+        if (endpoint == null) {
             promise.reject("FILE_ERROR", "No file upload endpoint configured (fileUploadServiceEndpointUrl)")
             return
         }
@@ -588,7 +627,7 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
             return
         }
         ChatBackend.fileUploadServiceEndpointUrl = endpoint
-        val fileExpirationSeconds = ChatBackend.config?.chatPanel?.settings?.fileExpirationSeconds
+        val fileExpirationSeconds = serverSettings?.fileExpirationSeconds ?: customSettings?.fileExpirationSeconds
 
         // Read the ReadableArray synchronously (must be consumed before returning), keeping only
         // plain values; the slower URI resolution + file copy happens off the main thread below.
@@ -745,14 +784,15 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
      * Open the SDK's chat activity. [optionsMap]: `isDialog` (close/minimize buttons, default
      * true) and `startConversationOnLoad` (default true; false → [startPanelConversation]).
      */
-    override fun openChatModal(customConfig: ReadableMap?, optionsMap: ReadableMap?) {
-        val isDialog = optionsMap?.getBooleanOrNull("isDialog") ?: true
-        val startConversationOnLoad = optionsMap?.getBooleanOrNull("startConversationOnLoad") ?: true
-        runOnMainThread {
+    override fun openChatModal(customConfig: ReadableMap?, optionsMap: ReadableMap?) = guarded("openChatModal") {
+        val options = optionsMap?.toHashMap()
+        val isDialog = optionOfType<Boolean>(options, "isDialog", "openChatModal") ?: true
+        val startConversationOnLoad = optionOfType<Boolean>(options, "startConversationOnLoad", "openChatModal") ?: true
+        runOnMainThreadGuarded("openChatModal") {
             val activity = reactApplicationContext.currentActivity
             if (activity == null) {
                 Log.w(TAG, "openChatModal: no current activity, chat not opened")
-                return@runOnMainThread
+                return@runOnMainThreadGuarded
             }
 
             val config = try {
@@ -778,10 +818,12 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
      * Start the conversation in an open panel that waits for it (`startConversationOnLoad:
      * false`), with the given `userToken` / `customPayload`. No-op when no panel is waiting.
      */
-    override fun startPanelConversation(optionsMap: ReadableMap?) {
-        val userToken = optionsMap?.getStringOrNull("userToken")
-        val customPayload = JsonConverter.readableMapToJson(optionsMap?.getMapOrNull("customPayload"))
-        runOnMainThread {
+    override fun startPanelConversation(optionsMap: ReadableMap?) = guarded("startPanelConversation") {
+        val options = optionsMap?.toHashMap()
+        val userToken = optionOfType<String>(options, "userToken", "startPanelConversation")
+        // Any JSON value, like iOS (an object in practice)
+        val customPayload = options?.get("customPayload")?.let { JsonConverter.anyToJson(it) }
+        runOnMainThreadGuarded("startPanelConversation") {
             if (!PanelStarts.start(userToken, customPayload)) {
                 Log.i(TAG, "startPanelConversation: no chat panel is waiting to start; ignored")
             }
@@ -789,9 +831,9 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
     }
 
     /** Link handling in every chat panel; `null` restores the SDK defaults. */
-    override fun setUrlHandling(config: ReadableMap?) {
+    override fun setUrlHandling(config: ReadableMap?) = guarded("setUrlHandling") {
         val parsed = config?.let { UrlHandlingConfig.fromMap(it.toHashMap()) }
-        runOnMainThread { UrlHandling.config = parsed }
+        runOnMainThread { UrlHandling.set(parsed, owner = this) }
     }
 
     // ==================== Helper Methods ====================
@@ -802,6 +844,32 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
         } else {
             mainHandler.post(action)
         }
+    }
+
+    /**
+     * For void methods, which have no promise to reject: an exception (e.g. an option of the
+     * wrong type from JS) is logged instead of crashing the app. Problems JS must hear about are
+     * reported explicitly (openChatModal's invalid config → onError CONFIG_ERROR, as on iOS).
+     */
+    private inline fun guarded(method: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Exception) {
+            Log.e(TAG, "$method failed: ${errorMessage(e)}", e)
+        }
+    }
+
+    /** [runOnMainThread] with [guarded]: a posted task that throws would crash the app. */
+    private fun runOnMainThreadGuarded(method: String, action: () -> Unit) {
+        runOnMainThread { guarded(method, action) }
+    }
+
+    /** `options[key]` if it is a [T]; another type is ignored with a warning (iOS: `as? T`). */
+    private inline fun <reified T> optionOfType(options: Map<String, Any?>?, key: String, method: String): T? {
+        val value = options?.get(key) ?: return null
+        if (value is T) return value
+        Log.w(TAG, "$method: ignoring option $key = $value, expected a ${T::class.java.simpleName}")
+        return null
     }
 
     /** Resolves with the converted message, or rejects with the calling method's [code]. */

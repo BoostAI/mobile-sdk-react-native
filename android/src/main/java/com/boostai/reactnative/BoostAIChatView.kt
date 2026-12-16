@@ -18,6 +18,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
 import com.boostai.reactnative.elements.ElementRendererDelegate
+import com.boostai.reactnative.panels.ChatActivityHooks
 import com.boostai.reactnative.panels.PanelStarts
 import com.boostai.reactnative.panels.UrlHandlingDelegate
 import com.facebook.react.uimanager.ThemedReactContext
@@ -90,15 +91,22 @@ class BoostAIChatView(context: ThemedReactContext) : FragmentHostLayout(context)
 
     /**
      * Close the embedded chat: remove the chat fragment from this view (the host activity keeps
-     * running), stop human-chat polling and publish [event] (`chatPanelClosed`, or
-     * `chatPanelMinimized` from the header's minimize button). The view stays mounted but empty;
-     * unmount it (or mount a new one) to show the chat again.
+     * running) and publish [event] (`chatPanelClosed`, or `chatPanelMinimized` from the header's
+     * minimize button). Close stops human-chat polling; minimize keeps it running, so agent
+     * messages keep arriving (same as iOS). The view stays mounted but empty; unmount it (or
+     * mount a new one) to show the chat again.
      */
     fun close(event: BoostUIEvents.Event = BoostUIEvents.Event.chatPanelClosed) {
         if (fragment == null) return
         removeFragment()
-        ChatBackend.suspendPolling()
-        BoostUIEvents.notifyObservers(event)
+        if (event == BoostUIEvents.Event.chatPanelMinimized) {
+            // The removed fragment's onPause suspended polling
+            ChatBackend.allowPolling()
+            if (ChatBackend.isInHumanChat) ChatBackend.startPolling()
+        } else {
+            ChatBackend.suspendPolling()
+        }
+        ChatActivityHooks.publishEmbeddedPanelEvent(event)
     }
 
     fun showSettings() {
@@ -143,7 +151,8 @@ class BoostAIChatView(context: ThemedReactContext) : FragmentHostLayout(context)
  *   mode) likewise closes the embedded view instead of finishing the host activity.
  * - Its [delegate] renders elements with the JS element renderer (`BoostAI.setElementRenderer`),
  *   and its URL handling delegate applies `BoostAI.setUrlHandling`.
- * - With [startConversationOnLoad] false the panel waits for `BoostAI.startPanelConversation`.
+ * - With [startConversationOnLoad] false the panel waits for `BoostAI.startPanelConversation`,
+ *   with its input blocked.
  * - A copy re-created by FragmentManager from saved state (activity or process recreation) has no
  *   [host]: React Native rebuilds its views and a fresh fragment from JS, so the restored copy is
  *   given no view and removed immediately. Otherwise it would run a hidden second chat (starting a
@@ -219,6 +228,8 @@ class RNChatViewFragment : ChatViewFragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         if (!startConversationOnLoad) PanelStarts.register(this)
         super.onViewCreated(view, savedInstanceState)
+        // Input stays blocked until startPanelConversation (see PanelStarts)
+        PanelStarts.blockIfWaiting(this)
         BoostUIEvents.addObserver(filterObserver)
         refreshHeader()
     }

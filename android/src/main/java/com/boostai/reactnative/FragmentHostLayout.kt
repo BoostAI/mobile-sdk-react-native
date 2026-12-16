@@ -1,5 +1,8 @@
 package com.boostai.reactnative
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -12,6 +15,7 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentManager
 import com.facebook.react.uimanager.ThemedReactContext
+import no.boostai.sdk.UI.ChatViewActivity
 
 /**
  * A React Native (Fabric) view that hosts exactly one SDK fragment.
@@ -19,9 +23,10 @@ import com.facebook.react.uimanager.ThemedReactContext
  * Every instance owns its own fragment — the view managers are singletons and keep no per-view
  * state, so several views can coexist and commands act on the view they target.
  *
- * The fragment is added to the activity's FragmentManager **without a container id** and its view
- * is attached to this layout by hand (see [lifecycleCallbacks]). FragmentManager therefore never
- * has to find a container in the activity's window, which is what lets the view work inside an RN
+ * The fragment is added to the FragmentManager of the activity that owns the view (see
+ * [hostActivity]) **without a container id**, and its view is attached to this layout by hand
+ * (see [lifecycleCallbacks]). FragmentManager therefore never has to find a container in the
+ * activity's window, which is what lets the view work inside an RN
  * `<Modal>` (a separate Dialog window), and no generated view id has to survive a state restore.
  * Fragments re-created by FragmentManager after activity or process recreation are discarded by
  * the fragment subclasses themselves ([RNChatViewFragment], [RNAgentAvatarFragment]): RN rebuilds
@@ -172,9 +177,9 @@ abstract class FragmentHostLayout(
     private fun attachFragment() {
         if (fragment != null || finished || !isAttachedToWindow) return
 
-        val activity = themedContext.currentActivity as? FragmentActivity
+        val activity = hostActivity(context, rootView?.context, themedContext.currentActivity)
         if (activity == null) {
-            Log.e(logTag, "Cannot host the Boost.ai fragment: the current activity is not a FragmentActivity")
+            Log.e(logTag, "Cannot host the Boost.ai fragment: the view's activity is not a FragmentActivity")
             return
         }
         val fm = activity.supportFragmentManager
@@ -240,6 +245,43 @@ abstract class FragmentHostLayout(
     /** Called when React Native drops this view. */
     open fun dispose() {
         removeFragment()
+    }
+
+    internal companion object {
+        /**
+         * The activity whose FragmentManager hosts the fragment: the one that owns the view's
+         * window, found by unwrapping the view's context (a [ThemedReactContext] wrapping the
+         * context of the RN surface, i.e. the React Native activity), then its root view's context
+         * (an RN `<Modal>` dialog wraps its activity). The ReactContext's current activity is
+         * only a fallback: while an element renderer is set, the SDK's chat activity is the
+         * current activity (see ChatActivityHooks), and a fragment added there would die with
+         * that chat. [ChatViewActivity] is never used.
+         */
+        fun hostActivity(viewContext: Context?, rootViewContext: Context?, currentActivity: Activity?): FragmentActivity? =
+            unwrapHostActivity(viewContext)
+                ?: unwrapHostActivity(rootViewContext)
+                ?: (currentActivity as? FragmentActivity)?.takeUnless { it is ChatViewActivity }
+
+        /** The first [FragmentActivity] other than [ChatViewActivity] in [context]'s wrapper chain. */
+        fun unwrapHostActivity(context: Context?): FragmentActivity? {
+            var current = context
+            // Bounded: a wrapper chain is short, and a misbehaving one must not loop forever
+            repeat(MAX_CONTEXT_DEPTH) {
+                when (current) {
+                    is ChatViewActivity -> return null
+                    is FragmentActivity -> return current as FragmentActivity
+                    is ContextWrapper -> {
+                        val base = (current as ContextWrapper).baseContext
+                        if (base == null || base === current) return null
+                        current = base
+                    }
+                    else -> return null
+                }
+            }
+            return null
+        }
+
+        private const val MAX_CONTEXT_DEPTH = 32
     }
 
     // ==================== Fabric layout ====================
