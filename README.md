@@ -261,10 +261,15 @@ BoostAI.registerFont('brand', { android: 'inter_regular', ios: 'Inter-Regular' }
   restarts the poll timer itself on every human-chat response, so the wrapper stops it again right away.
   No POLL is sent, but the timer is briefly created. Opening a chat panel lifts the suspension on both
   platforms.
-- `clientTyping().length` follows the native SDK: grapheme count on iOS, UTF-16 code units on Android.
+- `clientTyping().length` and the `maxInputChars` check follow the native SDK: grapheme count on iOS, UTF-16 code
+  units on Android (a long emoji message can be rejected on Android but not on iOS).
+- `pollStop()` ends human chat on both platforms with one extra POLL: the server's POLLSTOP reply still says
+  polling is on, and the next POLL returns the virtual-agent state that ends it.
 
 ## Known limitations
 
+- `startPanelConversation` starts one waiting panel; other waiting panels join that conversation once its first
+  message arrives. If that start fails, they stay waiting until a conversation exists.
 - A chat panel that is already open does not reliably pick up a later `setCustomConfig` (header, filters,
   colours, language; on Android some header and screen styling is re-read, the rest isn't). Call
   `BoostAI.resetConversation()` and open the chat again to switch market or language.
