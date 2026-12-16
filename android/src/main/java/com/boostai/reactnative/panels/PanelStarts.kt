@@ -44,6 +44,9 @@ object PanelStarts : ChatBackend.MessageObserver {
         waiting.remove(panel)
     }
 
+    /** Whether [panel] is registered and has not been started or released by [start] yet. */
+    fun isWaiting(panel: ChatViewFragment): Boolean = panel in waiting
+
     /** Block [panel]'s input if it waits to be started. Call once its view exists. */
     fun blockIfWaiting(panel: ChatViewFragment) {
         if (panel !in waiting || panel.view == null) return

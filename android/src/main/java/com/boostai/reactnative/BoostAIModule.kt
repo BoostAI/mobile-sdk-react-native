@@ -609,30 +609,12 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
      * references as a FILES message ([ChatBackend.sendFiles]).
      */
     override fun sendFiles(filesArray: ReadableArray, message: String?, promise: Promise) {
-        // The headless bridge may not have the endpoint set yet (it is normally applied by
-        // ChatViewFragment); fall back to the resolved/custom config. Same order as iOS.
-        val serverSettings = ChatBackend.config?.chatPanel?.settings
-        val customSettings = ChatBackend.customConfig?.chatPanel?.settings
-        val endpoint = firstNonBlank(
-            ChatBackend.fileUploadServiceEndpointUrl,
-            serverSettings?.fileUploadServiceEndpointUrl,
-            customSettings?.fileUploadServiceEndpointUrl
-        )
-        if (endpoint == null) {
-            promise.reject("FILE_ERROR", "No file upload endpoint configured (fileUploadServiceEndpointUrl)")
-            return
-        }
-        if (filesArray.size() == 0) {
-            promise.reject("FILE_ERROR", "No files provided")
-            return
-        }
-        ChatBackend.fileUploadServiceEndpointUrl = endpoint
-        val fileExpirationSeconds = serverSettings?.fileExpirationSeconds ?: customSettings?.fileExpirationSeconds
-
         // Read the ReadableArray synchronously (must be consumed before returning), keeping only
         // plain values; the slower URI resolution + file copy happens off the main thread below.
-        val raw = try {
-            (0 until filesArray.size()).map { i ->
+        var entries: List<Triple<String, String?, String?>>? = null
+        var invalidEntry: Exception? = null
+        try {
+            entries = (0 until filesArray.size()).map { i ->
                 val map = filesArray.getMap(i)
                     ?: throw IllegalArgumentException("File entry $i is not an object")
                 val uri = map.getString("uri")
@@ -644,10 +626,50 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
                 Triple(uri, name, type)
             }
         } catch (e: Exception) {
-            rejectWithException(promise, "FILE_ERROR", e)
-            return
+            invalidEntry = e
         }
 
+        // ChatBackend's config and endpoint are main-thread state (the SDK reads and writes them
+        // there), so they are resolved and the endpoint is set on the main thread.
+        runOnMainThread {
+            // The headless bridge may not have the endpoint set yet (it is normally applied by
+            // ChatViewFragment); fall back to the resolved/custom config. Same order as iOS.
+            val serverSettings = ChatBackend.config?.chatPanel?.settings
+            val customSettings = ChatBackend.customConfig?.chatPanel?.settings
+            val endpoint = firstNonBlank(
+                ChatBackend.fileUploadServiceEndpointUrl,
+                serverSettings?.fileUploadServiceEndpointUrl,
+                customSettings?.fileUploadServiceEndpointUrl
+            )
+            if (endpoint == null) {
+                promise.reject("FILE_ERROR", "No file upload endpoint configured (fileUploadServiceEndpointUrl)")
+                return@runOnMainThread
+            }
+            invalidEntry?.let {
+                rejectWithException(promise, "FILE_ERROR", it)
+                return@runOnMainThread
+            }
+            val files = entries.orEmpty()
+            if (files.isEmpty()) {
+                promise.reject("FILE_ERROR", "No files provided")
+                return@runOnMainThread
+            }
+            ChatBackend.fileUploadServiceEndpointUrl = endpoint
+            val fileExpirationSeconds = serverSettings?.fileExpirationSeconds ?: customSettings?.fileExpirationSeconds
+            uploadAndSendFiles(files, message, fileExpirationSeconds, promise)
+        }
+    }
+
+    /**
+     * [sendFiles] once the endpoint is set: copy [entries] to temp files and upload them on a
+     * background thread, then post the returned file references as a FILES message.
+     */
+    private fun uploadAndSendFiles(
+        entries: List<Triple<String, String?, String?>>,
+        message: String?,
+        fileExpirationSeconds: Int?,
+        promise: Promise
+    ) {
         // On SDK >= 1.3 every outcome reaches a listener: uploadFilesToAPI reports transport
         // errors, HTTP errors and undecodable responses to its listener, and sendFiles goes
         // through ChatBackend.send, whose listener always fires. OkHttp's 60 s call timeout bounds
@@ -669,7 +691,7 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
 
         Thread {
             try {
-                val uploads = raw.mapIndexed { index, (uriStr, providedName, providedType) ->
+                val uploads = entries.mapIndexed { index, (uriStr, providedName, providedType) ->
                     val uri = Uri.parse(uriStr)
                     val name = resolveFileName(uri, providedName)
                     val mimeType = resolveMimeType(uri, providedType, name)

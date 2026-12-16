@@ -37,6 +37,18 @@ import java.util.WeakHashMap
  *   callback applies it to the activity's `ChatViewFragment` after its `onCreate` and before its
  *   view is created (where the SDK starts the conversation), also after recreation, and registers
  *   the panel with [PanelStarts].
+ * - **Started panels stay started.** The intent extra survives recreation (rotation, other
+ *   configuration changes), but a panel already started (or released) by
+ *   `startPanelConversation` must not wait again: the activity's saved state records that its
+ *   panel no longer waits ([onActivitySaveInstanceState]), and a recreated instance with that
+ *   record skips the deferred start. Its restored fragment then keeps the SDK's default
+ *   `startConversationOnLoad` and behaves like any other started panel across a recreation: the
+ *   SDK replays the conversation, and resumes it with the user token only if this open has not
+ *   done so yet (`ChatViewFragment.hasResumedWithUserToken`, saved with the fragment). A panel
+ *   that was never started still waits after a recreation. The record is scoped to the process
+ *   ([processSession]): after process recreation the user token and the conversation in
+ *   `ChatBackend` are gone, so the panel waits for `startPanelConversation` again rather than
+ *   starting a conversation without the token.
  * - **Host lifecycle.** While the chat activity covers the React Native activity, the ReactHost is
  *   paused: Fabric stops dispatching mount items and JS timers stop, so a component rendered in
  *   the chat would never appear. While an element renderer is set, the chat activity therefore
@@ -57,8 +69,12 @@ internal object ChatActivityHooks : Application.ActivityLifecycleCallbacks, Boos
 
     private const val EXTRA_START_CONVERSATION_ON_LOAD = "com.boostai.reactnative.startConversationOnLoad"
     private const val EXTRA_LAUNCH_TOKEN = "com.boostai.reactnative.launchToken"
+    private const val STATE_PANEL_STARTED = "com.boostai.reactnative.panelStarted"
 
     private var installed = false
+
+    /** Identifies this process in saved state, see the class docs (started panels). */
+    private val processSession = java.util.UUID.randomUUID().toString()
 
     /** The chat activity the ReactHost was resumed for, see [resumeHostIfRendering]. */
     private var hostResumedFor: WeakReference<Activity>? = null
@@ -154,11 +170,15 @@ internal object ChatActivityHooks : Application.ActivityLifecycleCallbacks, Boos
         if (chat.chatResponseViewURLHandlingDelegate == null) {
             chat.chatResponseViewURLHandlingDelegate = UrlHandlingDelegate
         }
-        if (!chat.intent.getBooleanExtra(EXTRA_START_CONVERSATION_ON_LOAD, true)) {
+        val panelStarted = savedInstanceState?.getString(STATE_PANEL_STARTED) == processSession
+        if (defersStart(chat) && !panelStarted) {
             chat.supportFragmentManager.registerFragmentLifecycleCallbacks(deferredStart, false)
         }
         chat.intent.getStringExtra(EXTRA_LAUNCH_TOKEN)?.let { launches.created(it, chat) }
     }
+
+    private fun defersStart(chat: ChatViewActivity): Boolean =
+        !chat.intent.getBooleanExtra(EXTRA_START_CONVERSATION_ON_LOAD, true)
 
     /** Applies `startConversationOnLoad: false` to a chat activity's panel, see the class docs. */
     private val deferredStart = object : FragmentManager.FragmentLifecycleCallbacks() {
@@ -230,7 +250,19 @@ internal object ChatActivityHooks : Application.ActivityLifecycleCallbacks, Boos
 
     override fun onActivityStopped(activity: Activity) {}
 
-    override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+    /**
+     * Record that a chat activity opened with `startConversationOnLoad: false` has a panel and
+     * none of its panels waits any more (started or released by [PanelStarts.start], or already
+     * restored as started), so its recreation does not make it wait again. See the class docs.
+     */
+    override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {
+        val chat = activity as? ChatViewActivity ?: return
+        if (!defersStart(chat)) return
+        val panels = chat.supportFragmentManager.fragments.filterIsInstance<ChatViewFragment>()
+        if (panels.isNotEmpty() && panels.none { PanelStarts.isWaiting(it) }) {
+            outState.putString(STATE_PANEL_STARTED, processSession)
+        }
+    }
 
     override fun onActivityDestroyed(activity: Activity) {
         // A chat finished before it was ever resumed (no onPause)

@@ -113,9 +113,10 @@ class BoostAIAvatarView(context: ThemedReactContext) : FragmentHostLayout(contex
  * listener is replaced, not added to. Taps are ignored while the chat this avatar opened is open,
  * so a double tap opens one chat (as on iOS).
  *
- * Without `avatarImageResource` the avatar shows the app's launcher icon. The SDK's own avatar
- * shows nothing then (an invisible, tappable 60dp square), and unlike the iOS SDK it ships no
- * default agent image, nor does the Android config carry an avatar URL.
+ * Without `avatarImageResource` the avatar shows the Boost.ai default agent image bundled with this
+ * library (`R.drawable.boostai_default_avatar`, the image the iOS SDK shows by default), see
+ * [showAvatarImage]. The SDK's own avatar shows nothing then (an invisible, tappable 60dp square):
+ * unlike the iOS SDK it ships no default agent image, nor does the Android config carry an avatar URL.
  */
 class RNAgentAvatarFragment : AgentAvatarFragment(null, null) {
 

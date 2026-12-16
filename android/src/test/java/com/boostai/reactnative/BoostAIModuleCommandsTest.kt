@@ -8,7 +8,8 @@
 //     "Too many characters in message" and publishes the error to the SDK's observers (→ one onError
 //     BACKEND_ERROR); a text of exactly maxInputChars is sent;
 //   sendFiles — endpoint = first non-blank of ChatBackend / server config / custom config (trimmed);
-//     fileExpirationSeconds = server config, else custom config;
+//     fileExpirationSeconds = server config, else custom config; both are resolved (and the endpoint is
+//     set) on the main thread, also when called from the JS thread;
 //   void methods — wrong-type options never throw out of the method (that would crash the app):
 //     wrong types are ignored (iOS `as? T`), anything else is caught and logged; openChatModal's
 //     invalid customConfig → onError CONFIG_ERROR and the chat still opens.
@@ -167,6 +168,71 @@ class BoostAIModuleCommandsTest {
         module.sendFiles(jsArray(mapOf("uri" to "file:///tmp/a.txt")), null, promise)
 
         verify { promise.reject("FILE_ERROR", "No file upload endpoint configured (fileUploadServiceEndpointUrl)") }
+    }
+
+    @Test
+    fun sendFiles_fromAnotherThread_resolvesTheConfigOnTheMainThread() {
+        ChatBackend.fileUploadServiceEndpointUrl = null
+        ChatBackend.customConfig = ChatConfig(
+            chatPanel = ChatPanel(settings = Settings(fileUploadServiceEndpointUrl = "https://upload.example/", fileExpirationSeconds = 60))
+        )
+        val mainThread = Looper.getMainLooper().thread
+        val configReads = java.util.Collections.synchronizedList(mutableListOf<Thread>())
+        every { ChatBackend.config } answers { configReads += Thread.currentThread(); callOriginal() }
+        every { ChatBackend.customConfig } answers { configReads += Thread.currentThread(); callOriginal() }
+        every { ChatBackend.fileUploadServiceEndpointUrl } answers { configReads += Thread.currentThread(); callOriginal() }
+        val resolver = mockk<ContentResolver>(relaxed = true)
+        every { resolver.openInputStream(any()) } answers { ByteArrayInputStream("hello".toByteArray()) }
+        every { context.contentResolver } returns resolver
+        every { context.cacheDir } returns Files.createTempDirectory("boostai-test").toFile()
+        val uploaded = CountDownLatch(1)
+        var expiration: Int? = null
+        every { ChatBackend.uploadFilesToAPI(any(), any(), any()) } answers {
+            expiration = secondArg()
+            uploaded.countDown()
+        }
+
+        // The JS thread
+        val js = Thread {
+            module.sendFiles(jsArray(mapOf("uri" to "file:///tmp/a.txt", "name" to "a.txt")), null, mockk(relaxed = true))
+        }
+        js.start()
+        js.join(5_000)
+
+        assertTrue("nothing read off the main thread", configReads.isEmpty())
+        assertNull(ChatBackend.fileUploadServiceEndpointUrl)
+        configReads.clear()
+
+        idleMainLooper()
+        assertTrue("upload started", uploaded.await(5, TimeUnit.SECONDS))
+        assertEquals("https://upload.example/", ChatBackend.fileUploadServiceEndpointUrl)
+        assertEquals(60, expiration)
+        assertTrue(configReads.isNotEmpty())
+        assertTrue("config read on the main thread only", configReads.all { it === mainThread })
+    }
+
+    @Test
+    fun sendFiles_fromAnotherThread_withoutEndpoint_rejectsOnTheMainThread() {
+        ChatBackend.fileUploadServiceEndpointUrl = null
+        val promise = mockk<Promise>(relaxed = true)
+        val js = Thread { module.sendFiles(jsArray(mapOf("uri" to "file:///tmp/a.txt")), null, promise) }
+        js.start()
+        js.join(5_000)
+        verify(exactly = 0) { promise.reject(any<String>(), any<String>()) }
+
+        idleMainLooper()
+        verify(exactly = 1) { promise.reject("FILE_ERROR", "No file upload endpoint configured (fileUploadServiceEndpointUrl)") }
+    }
+
+    @Test
+    fun sendFiles_invalidEntry_rejectsFileError() {
+        ChatBackend.fileUploadServiceEndpointUrl = "https://upload.example/"
+        val promise = mockk<Promise>(relaxed = true)
+
+        module.sendFiles(jsArray(mapOf("name" to "no-uri.txt")), null, promise)
+
+        verify { promise.reject("FILE_ERROR", any<String>(), any<Throwable>()) }
+        verify(exactly = 0) { ChatBackend.uploadFilesToAPI(any(), any(), any()) }
     }
 
     // ---------- void methods never throw ----------
