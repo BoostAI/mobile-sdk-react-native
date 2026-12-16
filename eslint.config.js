@@ -1,10 +1,8 @@
 /**
- * ESLint 9 flat config. `@react-native/eslint-config` 0.83 only ships the legacy (eslintrc) format,
- * so it is loaded through FlatCompat. The example app has its own lint setup (RNBoostAIExample/).
+ * ESLint 9 flat config, using the flat export of `@react-native/eslint-config`. The example app has
+ * its own lint setup (RNBoostAIExample/).
  */
-const { FlatCompat } = require('@eslint/eslintrc');
-
-const compat = new FlatCompat({ baseDirectory: __dirname });
+const reactNativeConfig = require('@react-native/eslint-config/flat');
 
 module.exports = [
   {
@@ -17,5 +15,5 @@ module.exports = [
       'coverage/',
     ],
   },
-  ...compat.extends('@react-native'),
+  ...reactNativeConfig,
 ];

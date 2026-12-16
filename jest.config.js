@@ -5,7 +5,7 @@
  * src/__tests__/__support__/setup.ts — no native code runs here.
  *
  * Babel options are given inline (instead of relying on babel.config.js) so the tests always use the
- * RN 0.83 preset, including its codegen plugin that turns `*NativeComponent.ts` specs into view configs.
+ * RN 0.89 preset, including its codegen plugin that turns `*NativeComponent.ts` specs into view configs.
  */
 const babelJestOptions = {
   configFile: false,
@@ -14,12 +14,12 @@ const babelJestOptions = {
 };
 
 module.exports = {
-  preset: 'react-native',
+  preset: '@react-native/jest-preset',
   roots: ['<rootDir>/src'],
   testMatch: ['<rootDir>/src/**/__tests__/**/*.test.{ts,tsx}'],
   setupFiles: ['<rootDir>/src/__tests__/__support__/setup.ts'],
   transform: {
-    // Same key as the react-native preset so this entry replaces it.
+    // Same key as the @react-native/jest-preset transform so this entry replaces it.
     '^.+\\.(js|ts|tsx)$': ['babel-jest', babelJestOptions],
   },
   modulePathIgnorePatterns: [

@@ -71,7 +71,9 @@ export const BoostAIChatView = forwardRef<BoostAIChatViewRef, BoostAIChatViewPro
     const dispatchCommand = useCallback((commandName: string, args: any[] = []) => {
       const handle = findNodeHandle(nativeRef.current);
       if (handle != null) {
-        UIManager.dispatchViewManagerCommand(handle, commandName, args);
+        // RN's strict TypeScript API types the command as a number (a Paper command id). The view
+        // managers export their commands by name, which UIManager forwards to Fabric unchanged.
+        UIManager.dispatchViewManagerCommand(handle, commandName as unknown as number, args);
       }
     }, []);
 
