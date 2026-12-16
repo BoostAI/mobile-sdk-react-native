@@ -159,7 +159,8 @@ BoostAI.getMessages()
 ### Components
 
 **BoostAIChatView** - Embedded chat view. It uses the config set with `BoostAI.setCustomConfig()`
-(call it before mounting the view); mount one embedded chat at a time.
+(call it before mounting the view). Several embedded chats can be mounted, but mount one at a time if no
+conversation exists yet: each one that starts empty sends its own START.
 ```tsx
 <BoostAIChatView style={{ flex: 1 }} />
 ```
@@ -263,6 +264,11 @@ BoostAI.registerFont('brand', { android: 'inter_regular', ios: 'Inter-Regular' }
   `styling.fonts` (the SDK's HTML styling sets its own weight); buttons, links and the input use the full font.
 - Android: while an element renderer is set, `AppState` stays `active` while the chat screen is open. Without a
   renderer, Android's chat screen is a separate activity and `AppState` may report `background`.
+- Closing or unmounting a chat panel suspends human-chat polling on both platforms unless another chat panel
+  is still on screen (minimize keeps it). A headless/custom JS UI that keeps the human chat going afterwards
+  calls `BoostAI.allowPolling()` or `startPolling()`.
+- In the background: the Android SDK suspends polling while its chat is paused; the iOS SDK keeps polling while
+  the app runs in the background (until iOS suspends the app).
 - `suspendPolling`: the Android SDK ignores responses that arrive while polling is suspended. The iOS SDK
   restarts the poll timer itself on every human-chat response, so the wrapper stops it again right away.
   No POLL is sent, but the timer is briefly created. Opening a chat panel lifts the suspension on both

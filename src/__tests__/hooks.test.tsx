@@ -25,7 +25,7 @@ const emitMessage = (message: APIMessage) =>
 const flush = () => act(async () => {});
 
 describe('useBoostAI', () => {
-  it('sets language/user token before initialize, then exposes the server config', async () => {
+  it('sets the language before and the user token after initialize, then exposes the server config', async () => {
     const { result } = renderHook(() =>
       useBoostAI({ domain: 'sdk.boost.ai', languageCode: 'nb-NO', userToken: 'tok' })
     );
@@ -38,7 +38,8 @@ describe('useBoostAI', () => {
     expect(nativeBoostAI.initialize).toHaveBeenCalledWith('sdk.boost.ai');
     const order = (fn: jest.MockInstance<unknown, any[]>) => fn.mock.invocationCallOrder[0];
     expect(order(nativeBoostAI.setLanguageCode)).toBeLessThan(order(nativeBoostAI.initialize));
-    expect(order(nativeBoostAI.setUserToken)).toBeLessThan(order(nativeBoostAI.initialize));
+    // After: initialize with a new domain resets the conversation, which clears the token
+    expect(order(nativeBoostAI.setUserToken)).toBeGreaterThan(order(nativeBoostAI.initialize));
     expect(result.current.config).toBe(fixtureConfig);
     expect(result.current.error).toBeNull();
     expect(nativeBoostAI.start).not.toHaveBeenCalled();

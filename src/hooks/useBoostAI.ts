@@ -81,14 +81,16 @@ export function useBoostAI(options: UseBoostAIOptions): UseBoostAIResult {
         if (languageCode) {
           BoostAI.setLanguageCode(languageCode);
         }
-        if (userToken) {
-          BoostAI.setUserToken(userToken);
-        }
 
         // Initialize with domain
         const initialConfig = await BoostAI.initialize(domain);
 
         if (!mounted) return;
+
+        // After initialize: switching domain resets the conversation, which clears the user token
+        if (userToken) {
+          BoostAI.setUserToken(userToken);
+        }
 
         // Set custom config if provided
         const currentCustomConfig = customConfigRef.current;

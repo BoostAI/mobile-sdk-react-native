@@ -585,7 +585,8 @@ class BoostAIModuleClass {
   // ==================== UI ====================
 
   /**
-   * Open the native chat panel full screen (Android: chat activity; iOS: modal).
+   * Open the native chat panel (Android: full-screen chat activity; iOS: full-screen modal, or a page sheet
+   * with `isDialog: false`).
    * @param customConfig - Optional config for this panel (defaults to the one from `setCustomConfig`)
    * @param options - `isDialog` (close/minimize buttons, default true), `startConversationOnLoad` (default true)
    */
