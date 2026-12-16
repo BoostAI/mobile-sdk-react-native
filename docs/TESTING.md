@@ -29,7 +29,10 @@ npm run lint           # ESLint 9, eslint.config.js (@react-native/eslint-config
   not depend on the root `babel.config.js`. That file uses the same preset; `bob build` ignores it
   (`configFile: false`), and the lint's Babel parser reads it for `.js` files.
 * Lint covers the repo root and `src/` (tests included); `lib/`, `references/` and `RNBoostAIExample/`
-  are ignored (the example has its own `npm run lint`).
+  are ignored (the example has its own `npm run lint`, same setup).
+* The example app has a smoke test (`cd RNBoostAIExample && npm test`): `App.tsx` renders, initializes
+  the SDK and opens the PARITY tab against the same TurboModule mock (`RNBoostAIExample/jest.setup.ts`
+  imports `nativeBoostAIMock.ts`).
 * The TurboModule is mocked at `TurboModuleRegistry.getEnforcing('BoostAI')`
   (`src/__tests__/__support__/setup.ts` → `nativeBoostAIMock.ts`, typed as `jest.Mocked<Spec>`).
   Everything else is real, including `NativeEventEmitter`, so event tests go through
