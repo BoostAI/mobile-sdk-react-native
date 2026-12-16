@@ -27,12 +27,13 @@ import {
     BoostAIAvatarView,
 } from '@boostai/mobile-sdk-react-native';
 import type { BoostAIChatViewRef } from '@boostai/mobile-sdk-react-native';
+import type { ElementRendererProps } from '@boostai/mobile-sdk-react-native'; // iOS QA
 import ParitySuite from './ParitySuite';
 
 const DOMAIN = 'sdk.boost.ai';
 const LANGUAGE = 'en-US';
 
-type Tab = 'bench' | 'fullscreen' | 'avatar' | 'parity' | 'androidqa';
+type Tab = 'bench' | 'fullscreen' | 'avatar' | 'parity' | 'androidqa' | 'iosqa';
 
 type LogLevel = 'info' | 'ok' | 'err' | 'event';
 interface LogEntry {
@@ -155,7 +156,7 @@ function App(): React.JSX.Element {
             </View>
 
             <View style={styles.tabBar}>
-                {(['bench', 'fullscreen', 'avatar', 'parity', 'androidqa'] as Tab[]).map((t) => (
+                {(['bench', 'fullscreen', 'avatar', 'parity', 'androidqa', 'iosqa'] as Tab[]).map((t) => (
                     <TouchableOpacity
                         key={t}
                         style={[styles.tab, activeTab === t && styles.tabActive]}
@@ -376,6 +377,7 @@ function App(): React.JSX.Element {
 
             {activeTab === 'parity' && <ParitySuite />}
             {activeTab === 'androidqa' && <AndroidQA />}
+            {activeTab === 'iosqa' && <IOSQA />}
         </SafeAreaView>
     );
 }
@@ -541,6 +543,12 @@ const styles = StyleSheet.create({
         alignItems: 'center',
     },
     fabText: { fontSize: 28 },
+    // iOS QA
+    iosQAElement: { padding: 10, borderRadius: 8, backgroundColor: '#E8F0FE', borderWidth: 1, borderColor: '#1a73e8' },
+    iosQAElementTitle: { fontWeight: '700', color: '#1a1a2e' },
+    iosQAElementText: { marginTop: 4, color: '#333', fontSize: 12 },
+    iosQAElementButton: { marginTop: 8, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 6, backgroundColor: '#1a73e8', alignSelf: 'flex-start' },
+    iosQAAvatar: { width: 60, height: 60, alignSelf: 'flex-end', margin: 8 },
 });
 
 // ==================== Android QA (Android wrapper validation) ====================
@@ -643,6 +651,122 @@ function AndroidQA(): React.JSX.Element {
     );
 }
 // ==================== end Android QA ====================
+
+// ==================== iOS QA (iOS wrapper validation) ====================
+// Manual, tap-to-run checks for the iOS native layer: element renderer, embedded header / isDialog /
+// startConversationOnLoad, modal options, URL handling. Results go to the on-screen list and the
+// Metro log (prefix [iOSQA]). Nothing here runs automatically; the tab also exposes its controls on
+// `globalThis.__iosqa` so the checks can be driven from a debugger (CDP).
+const iosQALog: { fn: (text: string) => void } = { fn: (text) => console.log(`[iOSQA] ${text}`) };
+
+/** Test component for BoostAI.setElementRenderer: shows what it received and can call the SDK. */
+function IOSQAElement({ element, responseId, isClient }: ElementRendererProps): React.JSX.Element {
+    const json = (element.payload.json ?? {}) as { template?: string; type?: string; elements?: { title?: string }[] };
+    const [sent, setSent] = useState<string | null>(null);
+    return (
+        <View style={styles.iosQAElement}>
+            <Text style={styles.iosQAElementTitle}>RN element · {element.type} · {json.template ?? json.type ?? '?'}</Text>
+            <Text style={styles.iosQAElementText}>
+                {(json.elements ?? []).map((e) => e.title).join(' · ') || JSON.stringify(element.payload).slice(0, 80)}
+            </Text>
+            <Text style={styles.iosQAElementText}>responseId={String(responseId)} isClient={String(isClient)}</Text>
+            <TouchableOpacity
+                style={styles.iosQAElementButton}
+                onPress={() => {
+                    iosQALog.fn('element button → sendMessage');
+                    BoostAI.sendMessage('hello from RN element').then(
+                        (r) => { setSent('sent ✓'); iosQALog.fn(`element sendMessage ok ${r.conversation?.id}`); },
+                        (e) => { setSent(`failed ${e?.code}`); iosQALog.fn(`element sendMessage failed ${e?.code} ${e?.message}`); },
+                    );
+                }}>
+                <Text style={styles.cmdBtnText}>{sent ?? 'sendMessage from RN'}</Text>
+            </TouchableOpacity>
+        </View>
+    );
+}
+
+function IOSQA(): React.JSX.Element {
+    const [lines, setLines] = useState<string[]>([]);
+    const [embedded, setEmbedded] = useState(false);
+    const [showHeader, setShowHeader] = useState(true);
+    const [isDialog, setIsDialog] = useState(false);
+    const [startOnLoad, setStartOnLoad] = useState(true);
+    const [avatar, setAvatar] = useState(false);
+
+    const qa = useCallback((text: string) => {
+        console.log(`[iOSQA] ${text}`);
+        setLines((prev) => [...prev.slice(-40), text]);
+    }, []);
+    const show = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v)?.slice(0, 300));
+    const run = async (label: string, fn: () => unknown) => {
+        try {
+            qa(`✓ ${label} → ${show(await fn())}`);
+        } catch (e: any) {
+            qa(`✗ ${label} → ${e?.code ?? ''} ${e?.message}`);
+        }
+    };
+
+    const linesRef = useRef<string[]>([]);
+    linesRef.current = lines;
+
+    useEffect(() => {
+        iosQALog.fn = qa;
+        (globalThis as any).__iosqa = { setEmbedded, setShowHeader, setIsDialog, setStartOnLoad, setAvatar, lines: () => linesRef.current };
+        const subs = [
+            BoostAI.addUIEventListener((e) => qa(`ui ${e.event} detail=${show(e.detail)}`)),
+            BoostAI.addUrlInterceptedListener((e) => qa(`urlIntercepted ${e.url}`)),
+            BoostAI.addErrorListener((e) => qa(`onError ${show(e)}`)),
+        ];
+        return () => {
+            iosQALog.fn = (text) => console.log(`[iOSQA] ${text}`);
+            delete (globalThis as any).__iosqa;
+            subs.forEach((s) => s.remove());
+        };
+    }, [qa]);
+    const B = ({ label, fn }: { label: string; fn: () => unknown }) => (
+        <TouchableOpacity style={styles.cmdBtn} onPress={() => run(label, fn)}>
+            <Text style={styles.cmdBtnText}>{label}</Text>
+        </TouchableOpacity>
+    );
+
+    return (
+        <View style={styles.fill}>
+            <View style={styles.cmdBar}>
+                <B label="renderer json" fn={() => BoostAI.setElementRenderer('IOSQAElement', IOSQAElement)} />
+                <B label="renderer jsonTypes=[order]" fn={() => BoostAI.setElementRenderer('IOSQAElement', IOSQAElement, { jsonTypes: ['order'] })} />
+                <B label="renderer off" fn={() => BoostAI.clearElementRenderer()} />
+                <B label="url intercept vg.no" fn={() => BoostAI.setUrlHandling({ interceptPatterns: ['^https?://(www\\.)?vg\\.no'] })} />
+                <B label="url system browser" fn={() => BoostAI.setUrlHandling({ openInSystemBrowser: true })} />
+                <B label="url default" fn={() => BoostAI.setUrlHandling(null)} />
+                <B label="modal" fn={() => BoostAI.openChatModal()} />
+                <B label="modal !dialog" fn={() => BoostAI.openChatModal(undefined, { isDialog: false })} />
+                <B label="modal !start" fn={() => BoostAI.openChatModal(undefined, { startConversationOnLoad: false })} />
+                <B label="startPanelConversation" fn={() => BoostAI.startPanelConversation({ customPayload: { qa: 'ios' } })} />
+                <B label={`embedded ${embedded ? 'off' : 'on'}`} fn={() => setEmbedded((v) => !v)} />
+                <B label={`header ${showHeader ? 'hide' : 'show'}`} fn={() => setShowHeader((v) => !v)} />
+                <B label={`dialog ${isDialog ? 'off' : 'on'}`} fn={() => setIsDialog((v) => !v)} />
+                <B label={`startOnLoad ${startOnLoad ? 'off' : 'on'}`} fn={() => setStartOnLoad((v) => !v)} />
+                <B label={`avatar ${avatar ? 'off' : 'on'}`} fn={() => setAvatar((v) => !v)} />
+                <B label="clear" fn={() => setLines([])} />
+            </View>
+            {embedded && (
+                <BoostAIChatView
+                    style={styles.fill}
+                    showHeader={showHeader}
+                    isDialog={isDialog}
+                    startConversationOnLoad={startOnLoad}
+                />
+            )}
+            {avatar && <BoostAIAvatarView startConversationOnLoad={startOnLoad} style={styles.iosQAAvatar} />}
+            <ScrollView style={{ maxHeight: embedded ? 110 : undefined }}>
+                {lines.map((l, i) => (
+                    <Text key={i} style={[styles.logLine, styles.logEvent]}>{l}</Text>
+                ))}
+            </ScrollView>
+        </View>
+    );
+}
+// ==================== end iOS QA ====================
 
 export default function AppWithSafeArea(): React.JSX.Element {
     return (
