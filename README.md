@@ -240,9 +240,10 @@ BoostAI.registerFont('brand', { android: 'inter_regular', ios: 'Inter-Regular' }
 
 - `sendFiles` accepts `file://` URIs on both platforms (iOS also absolute paths), and `content://` URIs on
   Android only.
-- Fonts: Android resolves `res/font` resource names (or `R.font` IDs); iOS uses PostScript names of fonts
-  bundled with the app, at the SDK's default size for each text style. Unknown names keep the default font
-  and log a warning.
+- Fonts: on Android, `styling.fonts` values must be names registered with `registerFont` (a `res/font`
+  resource name or `R.font` ID); unregistered names keep the default font and log a warning. On iOS a value is a
+  registered name or, failing that, used directly as the PostScript name of a font bundled with the app, at the
+  SDK's default size for each text style.
 - Custom element rendering: `ElementRendererProps.responseId` and `isClient` are only set on Android (the iOS
   SDK passes only the element). A rendered element's local React state is lost when it scrolls out of view or
   the device rotates.
@@ -251,8 +252,13 @@ BoostAI.registerFont('brand', { android: 'inter_regular', ios: 'Inter-Regular' }
   intercepted; on iOS the privacy-policy link in the chat menu can't.
 - `isDialog` minimize removes an embedded chat on both platforms (like close, but publishes
   `chatPanelMinimized`, and the conversation and human-chat polling continue).
-- "Delete conversation" in the chat menu: iOS closes the panel (`chatPanelClosed`); Android keeps it open and
-  starts a new conversation.
+- "Delete conversation" in the chat menu: a presented iOS panel (modal, avatar) closes (`chatPanelClosed`); an
+  embedded iOS panel starts a new conversation without the config's `startLanguage`/trigger settings; Android
+  keeps the panel open and starts a new conversation with them.
+- `startConversationOnLoad: false` over an existing conversation: Android shows the transcript while waiting, iOS
+  shows an empty panel until `startPanelConversation`.
+- `openChatModal(…, { isDialog: false })`: iOS shows a page sheet the user can swipe down; Android shows the
+  full-screen chat, closed with back.
 - Fonts in message text: on iOS, bot messages rendered as HTML only take the font *family* from
   `styling.fonts` (the SDK's HTML styling sets its own weight); buttons, links and the input use the full font.
 - Android: while an element renderer is set, `AppState` stays `active` while the chat screen is open. Without a

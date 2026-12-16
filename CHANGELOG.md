@@ -24,8 +24,10 @@ Brings iOS and Android to feature parity with each other and with the native Boo
   `BoostAI.setCustomConfig()` before mounting the view.
 - `BoostAIChatView` now shows the chat header (title, filter picker, menu) by default. If your app draws its own
   header above the view, set `showHeader={false}` to avoid two headers.
-- `sendConversationFeedback(rating)` sends 1 for any rating > 0 and 0 otherwise (the SDKs only support thumbs
-  up/down).
+- `sendConversationFeedback(rating)` sends 1 for any rating > 0 and 0 otherwise on both platforms (thumbs
+  up/down; Android's own feedback sheet sends -1 for negative).
+- Android `BoostAIAvatarView` without `avatarImageResource` shows the Boost.ai default agent image (as on iOS)
+  instead of nothing.
 
 ### Fixed
 
@@ -38,6 +40,8 @@ Brings iOS and Android to feature parity with each other and with the native Boo
 - iOS `clientTyping` resolves `{ length, maxLength }`; `resume()` sends the conversation id and honours
   options; `downloadConversation(userToken)` passes the token.
 - Android ChatView `close` no longer closes the whole app.
+- `chatPanelClosed` is published on every way out of a chat panel, including Android back.
+- Messages longer than `maxInputChars` are rejected (`SEND_ERROR`) on Android too.
 - Android: several mounted chat/avatar views no longer share state; unmounting leaves no fragment running;
   views work inside an RN `<Modal>`; no extra gap above the keyboard.
 - Android: integers in `customPayload` stay integers; explicit `null` config fields no longer fail
