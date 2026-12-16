@@ -55,7 +55,7 @@ rsync -av \
 # Build TypeScript files (always rebuild to catch changes)
 echo "🔨 Building TypeScript in source directory..."
 cd "$LIBRARY_ROOT"
-npm install --silent --legacy-peer-deps
+npm ci --silent  # exact lockfile; npm install could rewrite it
 npm run prepare
 
 # Copy built lib directory
