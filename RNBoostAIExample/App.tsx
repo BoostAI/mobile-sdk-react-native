@@ -49,7 +49,7 @@ function App(): React.JSX.Element {
     const [activeTab, setActiveTab] = useState<Tab>('bench');
     const [ready, setReady] = useState(false);
     const [log, setLog] = useState<LogEntry[]>([]);
-    const logScrollRef = useRef<ScrollView>(null);
+    const logScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
     const chatRef = useRef<BoostAIChatViewRef>(null);
 
     // Shared inputs used by the feature buttons
@@ -146,7 +146,7 @@ function App(): React.JSX.Element {
 
     return (
         <SafeAreaView style={styles.container}>
-            <StatusBar barStyle="light-content" backgroundColor="#1a1a2e" />
+            <StatusBar barStyle="light-content" />
 
             <View style={styles.toolbar}>
                 <Text style={styles.toolbarTitle}>Boost.ai Test Bench</Text>
