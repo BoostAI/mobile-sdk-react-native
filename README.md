@@ -195,20 +195,78 @@ const config: ChatConfig = {
 
 Available events: `chatPanelOpened`, `chatPanelClosed`, `messageSent`, `conversationDeleted`, `actionLinkClicked`, and more.
 
+## Custom message rendering
+
+Render chosen message elements in the native chat panels (modal, `BoostAIChatView`, avatar) with your own
+React Native component. Elements that don't match keep the SDK's default rendering.
+
+```tsx
+function OrderCard({ element }: ElementRendererProps) {
+  const order = element.payload.json;
+  return (
+    <View>
+      <Text>Order {order.id}</Text>
+      <Button title="Track" onPress={() => BoostAI.sendMessage(`Track order ${order.id}`)} />
+    </View>
+  );
+}
+
+BoostAI.setElementRenderer('OrderCard', OrderCard, { jsonTypes: ['order'] }); // default: all json elements
+// BoostAI.clearElementRenderer();
+```
+
+The component is as wide as a message and as tall as its content. It can call `BoostAI.*` for interaction.
+
+## Login, links and panel options
+
+```tsx
+// Open the chat now, start once the user's token is known (async login)
+<BoostAIChatView startConversationOnLoad={false} style={{ flex: 1 }} />
+BoostAI.openChatModal(undefined, { startConversationOnLoad: false, isDialog: true });
+BoostAI.startPanelConversation({ userToken });
+
+// Handle deep links yourself instead of opening them
+BoostAI.setUrlHandling({ interceptPatterns: ['^myapp://'], openInSystemBrowser: true });
+BoostAI.addUrlInterceptedListener(({ url }) => Linking.openURL(url));
+
+// Fonts for chatPanel.styling.fonts (e.g. bodyFont: 'brand')
+BoostAI.registerFont('brand', { android: 'inter_regular', ios: 'Inter-Regular' });
+```
+
+`BoostAIChatView` shows the chat header (title, filter picker, menu) by default; `showHeader={false}` hides it,
+`isDialog` adds close and minimize buttons.
+
 ## Platform differences
 
 - `sendFiles` accepts `file://` URIs on both platforms (iOS also absolute paths), and `content://` URIs on
   Android only.
-- Fonts: on Android, `chatPanel.styling.fonts` values are names registered with `registerFont`. On iOS they
-  are the PostScript names of fonts bundled with the app (`UIAppFonts`), used at the SDK's default size
-  for each text style, and `registerFont` is a no-op. Register the Android font under its iOS PostScript
-  name to share one config. An unknown iOS font name keeps the default font and logs a warning.
-- `isDialog` (ChatView) is Android-only.
+- Fonts: Android resolves `res/font` resource names (or `R.font` IDs); iOS uses PostScript names of fonts
+  bundled with the app, at the SDK's default size for each text style. Unknown names keep the default font
+  and log a warning.
+- Custom element rendering: `ElementRendererProps.responseId` and `isClient` are only set on Android (the iOS
+  SDK passes only the element). A rendered element's local React state is lost when it scrolls out of view or
+  the device rotates.
+- URL handling: `openInSystemBrowser` changes nothing on Android, where the SDK already opens links with the
+  system handler. On Android, buttons inside carousels and generic cards bypass the SDK's link hook and can't be
+  intercepted; on iOS the privacy-policy link in the chat menu can't.
+- `isDialog` minimize removes an embedded chat on both platforms (like close, but publishes
+  `chatPanelMinimized`).
 - `suspendPolling`: the Android SDK ignores responses that arrive while polling is suspended. The iOS SDK
   restarts the poll timer itself on every human-chat response, so the wrapper stops it again right away.
   No POLL is sent, but the timer is briefly created. Opening a chat panel lifts the suspension on both
   platforms.
 - `clientTyping().length` follows the native SDK: grapheme count on iOS, UTF-16 code units on Android.
+
+## Known limitations
+
+- A chat panel that is already open does not pick up a later `setCustomConfig` (header, filters, colours,
+  language). Call `BoostAI.resetConversation()` and open the chat again to switch market or language.
+- Not exposed from the native SDKs: replacing the SDK's settings menu, feedback screen or whole response
+  views (only per-element rendering); `Response.isTempId`; `clientTimezone`; sending arbitrary raw commands;
+  read-only backend state getters (`chatStatus`, `isBlocked`, …); a custom avatar image or size on iOS
+  (`avatarImageResource` is Android-only).
+- Native SDK issues found while building this release are listed in the repository (smart replies use
+  different JSON keys on iOS and Android, so they may be empty on one platform).
 
 ## License
 

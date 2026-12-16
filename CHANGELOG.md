@@ -64,6 +64,15 @@ Brings iOS and Android to feature parity with each other and with the native Boo
   `isInHumanChat()`. iOS implements suspend/allow in the wrapper (Android SDK 1.3.2 semantics).
 - iOS fonts: `chatPanel.styling.fonts.*` take font PostScript names (fonts bundled with the app), used
   at the SDK's default size for each text style; unknown names keep the default and log a warning.
+- Custom message rendering: `setElementRenderer(name, Component, { elementTypes, jsonTypes })` /
+  `clearElementRenderer()` render matching elements in all native panels with a React Native component.
+- `BoostAIChatView` header (title, filter picker, menu) on both platforms (`showHeader`, default true); before,
+  the embedded view had no header, so the filter picker was unreachable. `isDialog` close/minimize on iOS too.
+- Async login: `startConversationOnLoad` (ChatView, avatar, `openChatModal`) + `startPanelConversation({ userToken,
+  customPayload })`.
+- `openChatModal(config, { isDialog, startConversationOnLoad })`; `BoostAIModalTouchable` `modalOptions`.
+- Link handling: `setUrlHandling({ interceptPatterns, openInSystemBrowser })` + `addUrlInterceptedListener`.
+- Cross-platform fonts: `registerFont(name, { android, ios } | string | number)`.
 - `BoostAIAvatarView` (exported).
 - `sendFeedback` accepts `'positive' | 'negative' | 'remove_positive' | 'remove_negative'`.
 - Errors carry stable `code`s; `onError` includes `body` (raw server response) on Android when available.

@@ -80,10 +80,10 @@ export interface ElementRendererConfig {
 export interface ElementRendererProps {
   /** The element, in the same shape as in `APIMessage` */
   element: Element;
-  /** Id of the response the element belongs to */
+  /** Id of the response the element belongs to (Android only; `null` on iOS) */
   responseId: string | null;
-  /** `true` for the user's own messages */
-  isClient: boolean;
+  /** `true` for the user's own messages (Android only; `null` on iOS) */
+  isClient: boolean | null;
 }
 
 /** Options for `BoostAI.openChatModal`. */
