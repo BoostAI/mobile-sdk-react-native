@@ -79,6 +79,13 @@ export interface UIEvent {
 }
 
 /**
+ * A link in a native chat panel matched `UrlHandlingConfig.interceptPatterns` and was not opened
+ */
+export interface UrlInterceptedEvent {
+  url: string;
+}
+
+/**
  * Event listener types
  */
 export type MessageReceivedListener = (event: MessageReceivedEvent) => void;
@@ -86,3 +93,4 @@ export type ConfigReceivedListener = (event: ConfigReceivedEvent) => void;
 export type BackendEventListener = (event: BackendEvent) => void;
 export type ErrorListener = (event: ErrorEvent) => void;
 export type UIEventListener = (event: UIEvent) => void;
+export type UrlInterceptedListener = (event: UrlInterceptedEvent) => void;

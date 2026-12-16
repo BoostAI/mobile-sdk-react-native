@@ -8,12 +8,14 @@ import {
   TouchableOpacity,
   TouchableOpacityProps,
 } from 'react-native';
-import type { ChatConfig } from './types';
+import type { ChatConfig, ChatModalOptions } from './types';
 import BoostAI from './BoostAIModule';
 
 export interface BoostAIModalTouchableProps extends TouchableOpacityProps {
   /** Custom configuration to pass to the chat modal */
   customConfig?: ChatConfig;
+  /** Modal options: `isDialog`, `startConversationOnLoad` */
+  modalOptions?: ChatModalOptions;
   /** Custom onPress handler (called before opening chat) */
   onPress?: () => void;
 }
@@ -42,6 +44,7 @@ export interface BoostAIModalTouchableProps extends TouchableOpacityProps {
  */
 export const BoostAIModalTouchable: React.FC<BoostAIModalTouchableProps> = ({
   customConfig,
+  modalOptions,
   onPress,
   children,
   ...touchableProps
@@ -51,7 +54,7 @@ export const BoostAIModalTouchable: React.FC<BoostAIModalTouchableProps> = ({
     onPress?.();
 
     // Open chat modal
-    BoostAI.openChatModal(customConfig);
+    BoostAI.openChatModal(customConfig, modalOptions);
   };
 
   return (

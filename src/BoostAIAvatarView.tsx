@@ -13,8 +13,10 @@ import BoostAIAvatarViewNativeComponent from './specs/BoostAIAvatarViewNativeCom
 const BoostAIAvatarViewNative = BoostAIAvatarViewNativeComponent as any;
 
 export interface BoostAIAvatarViewProps {
-  /** Avatar image resource name (Android drawable name) */
+  /** Avatar image resource name (Android drawable name; iOS uses the image from the chat config) */
   avatarImageResource?: string;
+  /** Start the conversation when the chat opens (default true); false → `BoostAI.startPanelConversation` */
+  startConversationOnLoad?: boolean;
   /**
    * Style. Note: custom chat styling is taken from the global config set via
    * `BoostAI.setCustomConfig` (Fabric view props cannot carry an arbitrary config object).

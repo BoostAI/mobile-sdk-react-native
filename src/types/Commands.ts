@@ -85,3 +85,31 @@ export interface ElementRendererProps {
   /** `true` for the user's own messages */
   isClient: boolean;
 }
+
+/** Options for `BoostAI.openChatModal`. */
+export interface ChatModalOptions {
+  /** Show close and minimize buttons (default true; minimize hidden by `hideMinimizeButton`) */
+  isDialog?: boolean;
+  /** Start (or resume) the conversation when the panel opens (default true); false → wait for `startPanelConversation` */
+  startConversationOnLoad?: boolean;
+}
+
+/** Options for `BoostAI.startPanelConversation` (async login: open the chat first, start once the token is known). */
+export interface PanelStartOptions {
+  /** Authenticated user token to start with */
+  userToken?: string;
+  /** Custom payload sent with the start command */
+  customPayload?: Record<string, unknown>;
+}
+
+/** How links tapped in the native chat panels are opened. */
+export interface UrlHandlingConfig {
+  /** Open external links in the system browser instead of an in-app browser (default false) */
+  openInSystemBrowser?: boolean;
+  /**
+   * Regular expressions (JavaScript-compatible source strings) matched against the full URL. A matching
+   * link is NOT opened by the SDK; `BoostAI:onUrlIntercepted` fires instead so the app can handle it
+   * (e.g. deep links into the app).
+   */
+  interceptPatterns?: string[];
+}

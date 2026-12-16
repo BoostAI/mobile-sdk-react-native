@@ -21,8 +21,15 @@ export interface BoostAIChatViewProps {
    * value never reaches native. Use `BoostAI.setCustomConfig()` before mounting the view.
    */
   customConfig?: ChatConfig;
-  /** Display as dialog */
+  /** Show close and minimize buttons in the header (minimize hidden by `hideMinimizeButton`) */
   isDialog?: boolean;
+  /** Show the chat header with title, filter picker and menu (default true) */
+  showHeader?: boolean;
+  /**
+   * Start (or resume) the conversation when the view appears (default true). Set to false to open the
+   * chat first and call `BoostAI.startPanelConversation({ userToken })` once the user is logged in.
+   */
+  startConversationOnLoad?: boolean;
   /** Style */
   style?: StyleProp<ViewStyle>;
 }

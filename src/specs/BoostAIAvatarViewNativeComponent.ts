@@ -6,10 +6,13 @@
 import type {ViewProps} from 'react-native';
 import type {HostComponent} from 'react-native';
 import codegenNativeComponent from 'react-native/Libraries/Utilities/codegenNativeComponent';
+import type {WithDefault} from 'react-native/Libraries/Types/CodegenTypes';
 
 export interface NativeProps extends ViewProps {
   /** Android drawable resource name for the avatar image */
   avatarImageResource?: string;
+  /** Start the conversation when the chat opens from the avatar; false → wait for `startPanelConversation` */
+  startConversationOnLoad?: WithDefault<boolean, true>;
   // Custom styling is taken from the global config (BoostAI.setCustomConfig) — Fabric view props
   // cannot carry an arbitrary config object.
 }

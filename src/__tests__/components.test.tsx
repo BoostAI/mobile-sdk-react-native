@@ -90,7 +90,7 @@ describe('BoostAIModalTouchable', () => {
     );
     fireEvent.press(screen.getByText('open'));
     expect(onPress).toHaveBeenCalledTimes(1);
-    expect(nativeBoostAI.openChatModal).toHaveBeenCalledWith(customConfig);
+    expect(nativeBoostAI.openChatModal).toHaveBeenCalledWith(customConfig, null);
     expect(onPress.mock.invocationCallOrder[0]).toBeLessThan(
       nativeBoostAI.openChatModal.mock.invocationCallOrder[0]
     );
@@ -103,6 +103,6 @@ describe('BoostAIModalTouchable', () => {
       </BoostAIModalTouchable>
     );
     fireEvent.press(screen.getByText('open'));
-    expect(nativeBoostAI.openChatModal).toHaveBeenCalledWith(null);
+    expect(nativeBoostAI.openChatModal).toHaveBeenCalledWith(null, null);
   });
 });

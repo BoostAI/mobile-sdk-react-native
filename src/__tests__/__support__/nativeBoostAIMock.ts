@@ -93,6 +93,8 @@ export function createNativeBoostAIMock(): NativeBoostAIMock {
     isInHumanChat: resolves(false),
     registerFontName: jest.fn(),
     setElementRenderer: jest.fn(),
+    startPanelConversation: jest.fn(),
+    setUrlHandling: jest.fn(),
     // Files / download / state
     sendFiles: resolves(fixtureMessage),
     downloadConversation: resolves({ download: 'transcript' }),

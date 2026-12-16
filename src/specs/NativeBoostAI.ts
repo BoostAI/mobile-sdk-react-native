@@ -88,7 +88,9 @@ export interface Spec extends TurboModule {
 
   // ==================== UI ====================
 
-  openChatModal(customConfig: UnsafeObject | null): void;
+  openChatModal(customConfig: UnsafeObject | null, options: UnsafeObject | null): void;
+  startPanelConversation(options: UnsafeObject | null): void;
+  setUrlHandling(config: UnsafeObject | null): void;
 
   // ==================== Event emitter (required by NativeEventEmitter) ====================
 

@@ -128,8 +128,13 @@ describe('argument forwarding', () => {
     ['downloadConversation', ['user-token'], ['user-token']],
     ['getMessages', [], []],
     // UI
-    ['openChatModal', [], [null]],
-    ['openChatModal', [config], [config]],
+    ['openChatModal', [], [null, null]],
+    ['openChatModal', [config], [config, null]],
+    ['openChatModal', [config, { isDialog: false }], [config, { isDialog: false }]],
+    ['startPanelConversation', [], [null]],
+    ['startPanelConversation', [{ userToken: 't' }], [{ userToken: 't' }]],
+    ['setUrlHandling', [{ interceptPatterns: ['^myapp://'] }], [{ interceptPatterns: ['^myapp://'] }]],
+    ['setUrlHandling', [null], [null]],
   ];
 
   it.each(cases)('%s(%j) → native(%j)', (method, args, expected) => {
@@ -227,6 +232,7 @@ describe('event listeners', () => {
     ['addBackendEventListener', 'BoostAI:onBackendEvent', { type: 'setFilterValues', detail: { filterValue: 'x' } }],
     ['addErrorListener', 'BoostAI:onError', { error: 'boom', code: 'E_X', body: '<html>' }],
     ['addUIEventListener', 'BoostAI:onUIEvent', { event: 'filterValuesChanged', detail: ['a'] }],
+    ['addUrlInterceptedListener', 'BoostAI:onUrlIntercepted', { url: 'myapp://orders/42' }],
   ];
 
   it.each(listeners)('%s subscribes to %s and delivers the payload', (helper, eventName, payload) => {

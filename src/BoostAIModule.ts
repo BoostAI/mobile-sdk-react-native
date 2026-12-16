@@ -22,6 +22,10 @@ import type {
   FontSource,
   ElementRendererConfig,
   ElementRendererProps,
+  ChatModalOptions,
+  PanelStartOptions,
+  UrlHandlingConfig,
+  UrlInterceptedEvent,
 } from './types';
 
 /** Numeric feedback codes understood by both native modules. */
@@ -517,11 +521,35 @@ class BoostAIModuleClass {
   // ==================== UI ====================
 
   /**
-   * Open chat in a modal activity (Android only)
-   * @param customConfig - Optional custom configuration
+   * Open the native chat panel full screen (Android: chat activity; iOS: modal).
+   * @param customConfig - Optional config for this panel (defaults to the one from `setCustomConfig`)
+   * @param options - `isDialog` (close/minimize buttons, default true), `startConversationOnLoad` (default true)
    */
-  openChatModal(customConfig?: ChatConfig): void {
-    BoostAIModuleNative.openChatModal(customConfig || null);
+  openChatModal(customConfig?: ChatConfig, options?: ChatModalOptions): void {
+    BoostAIModuleNative.openChatModal(customConfig || null, options || null);
+  }
+
+  /**
+   * Start the conversation in an open chat panel that was opened with `startConversationOnLoad: false`
+   * (e.g. once the user's token is available after an async login). No-op when no panel is waiting.
+   */
+  startPanelConversation(options?: PanelStartOptions): void {
+    BoostAIModuleNative.startPanelConversation(options || null);
+  }
+
+  /**
+   * Configure how links tapped in the native chat panels are opened. Pass `null` to restore the SDK
+   * default (in-app browser, nothing intercepted).
+   */
+  setUrlHandling(config: UrlHandlingConfig | null): void {
+    BoostAIModuleNative.setUrlHandling(config);
+  }
+
+  /**
+   * Add listener for links intercepted by `setUrlHandling({ interceptPatterns })`
+   */
+  addUrlInterceptedListener(listener: (event: UrlInterceptedEvent) => void): EmitterSubscription {
+    return eventEmitter.addListener('BoostAI:onUrlIntercepted', listener);
   }
 }
 
