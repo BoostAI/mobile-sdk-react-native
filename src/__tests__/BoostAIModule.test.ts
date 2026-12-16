@@ -6,7 +6,7 @@
  * feedback values, and subscribes to the correct `BoostAI:on*` event names.
  * What it cannot prove: anything the native modules do with those arguments (see docs/TESTING.md).
  */
-import { DeviceEventEmitter } from 'react-native';
+import { AppRegistry, DeviceEventEmitter, Platform } from 'react-native';
 import { BoostAI } from '../BoostAIModule';
 import BoostAIDefault from '../BoostAIModule';
 import * as PublicAPI from '../index';
@@ -38,9 +38,9 @@ describe('module wiring', () => {
   });
 
   it('exposes a JS wrapper for every TurboModule method (except emitter bookkeeping)', () => {
-    const specMethods = Object.keys(nativeBoostAI).filter(
-      (k) => !['addListener', 'removeListeners', 'getConstants'].includes(k)
-    );
+    // registerFontName is reached through BoostAI.registerFont(name, string | FontSource)
+    const internal = ['addListener', 'removeListeners', 'getConstants', 'registerFontName'];
+    const specMethods = Object.keys(nativeBoostAI).filter((k) => !internal.includes(k));
     const wrapperMethods = Object.getOwnPropertyNames(Object.getPrototypeOf(BoostAI));
     const missing = specMethods.filter((m) => !wrapperMethods.includes(m));
     expect(missing).toEqual([]);
@@ -261,5 +261,68 @@ describe('event listeners', () => {
     sub.remove();
     sub.remove();
     expect(nativeBoostAI.removeListeners).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('registerFont sources', () => {
+  const setOS = (os: 'ios' | 'android') => {
+    Object.defineProperty(Platform, 'OS', { get: () => os, configurable: true });
+  };
+  afterEach(() => setOS('ios'));
+
+  it('forwards a numeric Android resource id as-is', () => {
+    BoostAI.registerFont('brand', 2131230720);
+    expect(nativeBoostAI.registerFont).toHaveBeenCalledWith('brand', 2131230720);
+    expect(nativeBoostAI.registerFontName).not.toHaveBeenCalled();
+  });
+
+  it('registers the iOS PostScript name on iOS', () => {
+    setOS('ios');
+    BoostAI.registerFont('brand', { android: 'inter_regular', ios: 'Inter-Regular' });
+    expect(nativeBoostAI.registerFontName).toHaveBeenCalledWith('brand', 'Inter-Regular');
+  });
+
+  it('registers the Android resource name on Android', () => {
+    setOS('android');
+    BoostAI.registerFont('brand', { android: 'inter_regular', ios: 'Inter-Regular' });
+    expect(nativeBoostAI.registerFontName).toHaveBeenCalledWith('brand', 'inter_regular');
+  });
+
+  it('uses a plain string on both platforms', () => {
+    setOS('android');
+    BoostAI.registerFont('brand', 'Inter');
+    expect(nativeBoostAI.registerFontName).toHaveBeenCalledWith('brand', 'Inter');
+  });
+
+  it('ignores a source without the current platform', () => {
+    setOS('ios');
+    BoostAI.registerFont('brand', { android: 'inter_regular' });
+    expect(nativeBoostAI.registerFontName).not.toHaveBeenCalled();
+    expect(nativeBoostAI.registerFont).not.toHaveBeenCalled();
+  });
+});
+
+describe('setElementRenderer', () => {
+  it('registers the component and forwards the matching config', () => {
+    const spy = jest.spyOn(AppRegistry, 'registerComponent');
+    const Card = () => null;
+    BoostAI.setElementRenderer('OrderCard', Card, { jsonTypes: ['order'] });
+    expect(spy).toHaveBeenCalledWith('OrderCard', expect.any(Function));
+    expect((spy.mock.calls[0][1] as () => unknown)()).toBe(Card);
+    expect(nativeBoostAI.setElementRenderer).toHaveBeenCalledWith({ componentName: 'OrderCard', jsonTypes: ['order'] });
+    spy.mockRestore();
+  });
+
+  it('can point at an already registered component', () => {
+    const spy = jest.spyOn(AppRegistry, 'registerComponent');
+    BoostAI.setElementRenderer('Existing', null, { elementTypes: ['json', 'html'] });
+    expect(spy).not.toHaveBeenCalled();
+    expect(nativeBoostAI.setElementRenderer).toHaveBeenCalledWith({ componentName: 'Existing', elementTypes: ['json', 'html'] });
+    spy.mockRestore();
+  });
+
+  it('clearElementRenderer sends null', () => {
+    BoostAI.clearElementRenderer();
+    expect(nativeBoostAI.setElementRenderer).toHaveBeenCalledWith(null);
   });
 });

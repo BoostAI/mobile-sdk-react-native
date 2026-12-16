@@ -3,7 +3,8 @@
  * JavaScript wrapper for TurboModule
  */
 
-import { NativeEventEmitter, EmitterSubscription } from 'react-native';
+import { AppRegistry, NativeEventEmitter, EmitterSubscription, Platform } from 'react-native';
+import type { ComponentType } from 'react';
 import NativeBoostAI from './specs/NativeBoostAI';
 import type {
   ChatConfig,
@@ -18,6 +19,9 @@ import type {
   ResumeOptions,
   FeedbackValue,
   FileToSend,
+  FontSource,
+  ElementRendererConfig,
+  ElementRendererProps,
 } from './types';
 
 /** Numeric feedback codes understood by both native modules. */
@@ -144,16 +148,30 @@ class BoostAIModuleClass {
   }
 
   /**
-   * Register a custom font for use in `chatPanel.styling.fonts` (Android).
+   * Register a font under `name` for use in `chatPanel.styling.fonts` (e.g. `bodyFont: name`).
    *
-   * Android: maps `name` to an `R.font.*` resource. iOS: no registration needed: use the font's
-   * PostScript name in `styling.fonts` (fonts bundled through `UIAppFonts` are available automatically);
-   * this call is a no-op. Register the Android font under its iOS PostScript name to share one config.
-   * @param name - Font name to use in config
-   * @param resourceId - Android `R.font.*` resource ID
+   * - `{ android, ios }`: Android `res/font` resource name (or ID), iOS PostScript name of a bundled font.
+   * - a string: the same font name on both platforms (Android resource name / iOS PostScript name).
+   * - a number: Android `R.font.*` resource ID (Android only; ignored on iOS).
+   *
+   * On iOS, a font name in `styling.fonts` that isn't registered is used directly as a PostScript name.
+   * @example BoostAI.registerFont('brand', { android: 'inter_regular', ios: 'Inter-Regular' });
    */
-  registerFont(name: string, resourceId: number): void {
-    BoostAIModuleNative.registerFont(name, resourceId);
+  registerFont(name: string, font: FontSource | string | number): void {
+    if (typeof font === 'number') {
+      BoostAIModuleNative.registerFont(name, font);
+      return;
+    }
+    const source: FontSource = typeof font === 'string' ? { android: font, ios: font } : font;
+    const platformFont = Platform.OS === 'ios' ? source.ios : source.android;
+    if (platformFont === undefined) {
+      return;
+    }
+    if (typeof platformFont === 'number') {
+      BoostAIModuleNative.registerFont(name, platformFont);
+    } else {
+      BoostAIModuleNative.registerFontName(name, platformFont);
+    }
   }
 
   // ==================== Backend properties ====================
@@ -424,6 +442,37 @@ class BoostAIModuleClass {
   /** Resume polling after `suspendPolling()`; restarts the poll loop if the conversation is in human chat. */
   allowPolling(): void {
     BoostAIModuleNative.allowPolling();
+  }
+
+  // ==================== Custom message rendering ====================
+
+  /**
+   * Render matching message elements in the native chat panels (modal, `BoostAIChatView`, avatar)
+   * with your own React Native component. Elements that don't match keep the default rendering.
+   * The component receives `ElementRendererProps` and is sized to the message width and its own
+   * content height. It can call `BoostAI.*` (e.g. `actionButton`, `sendMessage`) for interaction.
+   *
+   * @example
+   * BoostAI.setElementRenderer('OrderCard', OrderCard, { jsonTypes: ['order'] });
+   * @param componentName - Name to register the component under (`AppRegistry.registerComponent`)
+   * @param component - The component, or `null` to only point at an already registered name
+   * @param options - Which elements to render (default: all `json` elements)
+   */
+  setElementRenderer(
+    componentName: string,
+    component: ComponentType<ElementRendererProps> | null,
+    options: Omit<ElementRendererConfig, 'componentName'> = {}
+  ): void {
+    if (component) {
+      AppRegistry.registerComponent(componentName, () => component);
+    }
+    const config: ElementRendererConfig = { componentName, ...options };
+    BoostAIModuleNative.setElementRenderer(config);
+  }
+
+  /** Stop custom rendering; new messages use the SDK's default rendering again. */
+  clearElementRenderer(): void {
+    BoostAIModuleNative.setElementRenderer(null);
   }
 
   /** Whether the conversation is currently queued for or assigned to a human agent. */

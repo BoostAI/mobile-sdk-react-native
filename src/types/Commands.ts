@@ -1,3 +1,5 @@
+import type { Element, ElementType } from './Messages';
+
 /**
  * Options for conversation start/resume commands.
  * Mirrors the Kotlin SDK CommandStart / CommandResume parameters.
@@ -51,4 +53,35 @@ export interface ResumeOptions {
   language?: string;
   /** Skip displaying the welcome message */
   skipWelcomeMessage?: boolean;
+}
+
+/** Platform font references for `BoostAI.registerFont`. */
+export interface FontSource {
+  /** Android: `res/font` resource name (e.g. `'inter_regular'` for `R.font.inter_regular`) or resource ID */
+  android?: string | number;
+  /** iOS: PostScript name of a font bundled with the app (e.g. `'Inter-Regular'`) */
+  ios?: string;
+}
+
+/**
+ * Which message elements a custom React Native component renders inside the native chat.
+ * Elements that don't match keep the SDK's default rendering.
+ */
+export interface ElementRendererConfig {
+  /** Name the component was registered under with `AppRegistry.registerComponent` */
+  componentName: string;
+  /** Element types to render (default `['json']`) */
+  elementTypes?: ElementType[];
+  /** For `json` elements: only those whose `payload.json.type` is one of these (default: all) */
+  jsonTypes?: string[];
+}
+
+/** Props the custom element component receives. */
+export interface ElementRendererProps {
+  /** The element, in the same shape as in `APIMessage` */
+  element: Element;
+  /** Id of the response the element belongs to */
+  responseId: string | null;
+  /** `true` for the user's own messages */
+  isClient: boolean;
 }

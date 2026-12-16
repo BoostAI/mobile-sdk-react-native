@@ -19,6 +19,8 @@ export interface Spec extends TurboModule {
   getConversationId(): Promise<string | null>;
   setCertificatePinningEnabled(enabled: boolean): void;
   registerFont(name: string, resourceId: number): void;
+  registerFontName(name: string, fontName: string): void;
+  setElementRenderer(config: UnsafeObject | null): void;
 
   // ==================== Backend properties ====================
 
