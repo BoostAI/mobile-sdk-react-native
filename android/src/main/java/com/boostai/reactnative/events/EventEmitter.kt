@@ -16,6 +16,7 @@ class EventEmitter(private val reactContext: ReactApplicationContext) {
         const val EVENT_BACKEND_EVENT = "BoostAI:onBackendEvent"
         const val EVENT_ERROR = "BoostAI:onError"
         const val EVENT_UI_EVENT = "BoostAI:onUIEvent"
+        const val EVENT_URL_INTERCEPTED = "BoostAI:onUrlIntercepted"
     }
 
     /**

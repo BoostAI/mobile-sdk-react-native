@@ -1,6 +1,5 @@
 package com.boostai.reactnative
 
-import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -9,7 +8,13 @@ import android.util.Log
 import com.boostai.reactnative.converters.ConfigConverter
 import com.boostai.reactnative.converters.JsonConverter
 import com.boostai.reactnative.converters.MessageConverter
+import com.boostai.reactnative.elements.ElementRenderer
+import com.boostai.reactnative.elements.ElementRendererConfig
 import com.boostai.reactnative.events.EventEmitter
+import com.boostai.reactnative.panels.ChatActivityHooks
+import com.boostai.reactnative.panels.PanelStarts
+import com.boostai.reactnative.panels.UrlHandling
+import com.boostai.reactnative.panels.UrlHandlingConfig
 import com.facebook.react.bridge.*
 import com.facebook.react.module.annotations.ReactModule
 import kotlinx.serialization.json.JsonElement
@@ -22,7 +27,6 @@ import no.boostai.sdk.ChatBackend.Objects.FeedbackValue
 import no.boostai.sdk.ChatBackend.Objects.FileUpload
 import no.boostai.sdk.ChatBackend.Objects.File as BoostFile
 import no.boostai.sdk.ChatBackend.Objects.Response.SDKSerializationException
-import no.boostai.sdk.UI.ChatViewActivity
 import no.boostai.sdk.UI.Events.BoostUIEvents
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -60,6 +64,14 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
         ChatBackend.addConfigObserver(this)
         ChatBackend.addEventObserver(this)
         BoostUIEvents.addObserver(this)
+        // Wires the SDK's own ChatViewActivity (openChatModal, BoostAIAvatarView) into the
+        // wrapper (element renderer, URL handling, deferred start); once per process
+        ChatActivityHooks.install(reactContext)
+        UrlHandling.setInterceptedListener(this) { url ->
+            val params = Arguments.createMap()
+            params.putString("url", url)
+            eventEmitter.sendEvent(EventEmitter.EVENT_URL_INTERCEPTED, params)
+        }
     }
 
     override fun invalidate() {
@@ -68,6 +80,10 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
         ChatBackend.removeConfigObserver(this)
         ChatBackend.removeEventObserver(this)
         BoostUIEvents.removeObserver(this)
+        // The component was registered in this JS runtime: after a reload it no longer exists
+        // until the new runtime calls setElementRenderer again
+        runOnMainThread { ElementRenderer.clearIfOwnedBy(this) }
+        UrlHandling.removeInterceptedListener(this)
     }
 
     // ==================== Event emitter (NativeEventEmitter contract) ====================
@@ -216,6 +232,36 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
 
     override fun registerFont(name: String, resourceId: Double) {
         ConfigConverter.registerFont(name, resourceId.toInt())
+    }
+
+    /** Register the host app's `res/font/<fontName>` under [name]; unknown fonts are ignored with a warning. */
+    override fun registerFontName(name: String, fontName: String) {
+        val context = reactApplicationContext
+        ConfigConverter.registerFontName(name, fontName) {
+            context.resources.getIdentifier(it, "font", context.packageName)
+        }
+    }
+
+    /**
+     * Render matching message elements with a React Native component in every chat panel the
+     * wrapper creates (see [ElementRenderer]); `null` stops it for elements rendered from now on.
+     */
+    override fun setElementRenderer(config: ReadableMap?) {
+        // Read the map before returning; the registry is only touched on the main thread, where
+        // the chat panels consult it
+        val parsed = config?.let { ElementRendererConfig.fromMap(it.toHashMap()) }
+        if (config != null && parsed == null) {
+            Log.w(TAG, "setElementRenderer: ignoring a config without a componentName")
+            return
+        }
+        runOnMainThread {
+            if (parsed == null) {
+                ElementRenderer.clear()
+            } else {
+                ElementRenderer.set(parsed, owner = this)
+                ChatActivityHooks.resumeHostIfRendering()
+            }
+        }
     }
 
     // ==================== Backend properties ====================
@@ -695,7 +741,13 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
 
     // ==================== UI ====================
 
-    override fun openChatModal(customConfig: ReadableMap?) {
+    /**
+     * Open the SDK's chat activity. [optionsMap]: `isDialog` (close/minimize buttons, default
+     * true) and `startConversationOnLoad` (default true; false → [startPanelConversation]).
+     */
+    override fun openChatModal(customConfig: ReadableMap?, optionsMap: ReadableMap?) {
+        val isDialog = optionsMap?.getBooleanOrNull("isDialog") ?: true
+        val startConversationOnLoad = optionsMap?.getBooleanOrNull("startConversationOnLoad") ?: true
         runOnMainThread {
             val activity = reactApplicationContext.currentActivity
             if (activity == null) {
@@ -716,15 +768,30 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
                 null
             }
 
-            val intent = Intent(activity, ChatViewActivity::class.java).apply {
-                putExtra(ChatViewActivity.IS_DIALOG, true)
-                // Without an explicit config the activity uses the live global custom config
-                config?.let { putExtra(ChatViewActivity.CUSTOM_CONFIG, it) }
-            }
-            activity.startActivity(intent)
+            activity.startActivity(ChatActivityHooks.chatIntent(activity, config, isDialog, startConversationOnLoad))
             // Same as the SDK's AgentAvatarFragment does when it opens the chat
             BoostUIEvents.notifyObservers(BoostUIEvents.Event.chatPanelOpened, null)
         }
+    }
+
+    /**
+     * Start the conversation in an open panel that waits for it (`startConversationOnLoad:
+     * false`), with the given `userToken` / `customPayload`. No-op when no panel is waiting.
+     */
+    override fun startPanelConversation(optionsMap: ReadableMap?) {
+        val userToken = optionsMap?.getStringOrNull("userToken")
+        val customPayload = JsonConverter.readableMapToJson(optionsMap?.getMapOrNull("customPayload"))
+        runOnMainThread {
+            if (!PanelStarts.start(userToken, customPayload)) {
+                Log.i(TAG, "startPanelConversation: no chat panel is waiting to start; ignored")
+            }
+        }
+    }
+
+    /** Link handling in every chat panel; `null` restores the SDK defaults. */
+    override fun setUrlHandling(config: ReadableMap?) {
+        val parsed = config?.let { UrlHandlingConfig.fromMap(it.toHashMap()) }
+        runOnMainThread { UrlHandling.config = parsed }
     }
 
     // ==================== Helper Methods ====================

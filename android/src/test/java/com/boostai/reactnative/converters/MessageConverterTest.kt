@@ -338,4 +338,33 @@ class MessageConverterTest {
         val payload = payloadOf(withElement(Payload(json = json), ElementType.JSON))
         assertEquals(listOf(mapOf("id" to 1.0), mapOf("id" to 2.0)), payload["json"])
     }
+
+    // ---------- element renderer props (ElementRendererProps in src/types/Commands.ts) ----------
+
+    @Test
+    fun elementRendererProps_elementHasTheApiMessageShape_withResponseIdAndIsClient() {
+        val element = Element(
+            Payload(json = Json.parseToJsonElement("""{"type":"order","items":[{"id":1}],"none":null}""")),
+            ElementType.JSON,
+        )
+        val inMessage = firstElement(convert(APIMessage(response = response(elements = listOf(element)))))
+
+        val props = MessageConverter.elementRendererProps(element, "r-7", isClient = false).toPlain()
+
+        assertEquals(setOf("element", "responseId", "isClient"), props.keys)
+        assertEquals(inMessage, props["element"])
+        assertEquals("r-7", props["responseId"])
+        assertEquals(false, props["isClient"])
+    }
+
+    @Test
+    fun elementRendererProps_missingResponseId_isExplicitNull() {
+        val props = MessageConverter.elementRendererProps(
+            Element(Payload(text = "Hei"), ElementType.TEXT), null, isClient = true
+        ).toPlain()
+        assertTrue(props.containsKey("responseId"))
+        assertEquals(null, props["responseId"])
+        assertEquals(true, props["isClient"])
+        assertEquals(mapOf("type" to "text", "payload" to mapOf("text" to "Hei")), props["element"])
+    }
 }

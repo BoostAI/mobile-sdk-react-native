@@ -40,6 +40,7 @@ import no.boostai.sdk.ChatBackend.Objects.Header
 import no.boostai.sdk.ChatBackend.Objects.Messages
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -346,6 +347,39 @@ class ConfigConverterTest {
         assertEquals(mapOf("contrastColor" to "#FFFFFF", "buttons" to emptyMap<String, Any?>()), out.at("chatPanel", "styling"))
     }
 
+    // ---------- registerFontName (res/font lookup by name) ----------
+
+    @Test
+    fun registerFontName_found_registersTheResourceForConfigFonts() {
+        val lookups = mutableListOf<String>()
+        val registered = ConfigConverter.registerFontName("Brand", "inter_regular") { lookups += it; INTER }
+        assertTrue(registered)
+        assertEquals(listOf("inter_regular"), lookups)
+        assertEquals(INTER, ConfigConverter.getFontResource("Brand"))
+        val config = decode("chatPanel" to mapOf("styling" to mapOf("fonts" to mapOf("bodyFont" to "Brand"))))
+        assertEquals(INTER, config.chatPanel!!.styling!!.fonts!!.bodyFont)
+        assertTrue(logs.isEmpty())
+    }
+
+    @Test
+    fun registerFontName_notFound_warnsAndKeepsThePreviousFont() {
+        ConfigConverter.registerFont("Fallback", BRAND_SERIF)
+        val registered = ConfigConverter.registerFontName("Fallback", "no_such_font") { 0 }
+        assertFalse(registered)
+        assertEquals(BRAND_SERIF, ConfigConverter.getFontResource("Fallback"))
+        assertEquals(1, logs.size)
+        assertTrue(logs.single().contains("no_such_font"))
+
+        assertFalse(ConfigConverter.registerFontName("Unset", "missing") { 0 })
+        assertNull(ConfigConverter.getFontResource("Unset"))
+    }
+
+    @Test
+    fun registerFontName_blankName_isNotLookedUp() {
+        assertFalse(ConfigConverter.registerFontName("Blank", " ") { error("must not be looked up") })
+        assertNull(ConfigConverter.getFontResource("Blank"))
+    }
+
     // ---------- enums & numbers ----------
 
     @Test
@@ -376,6 +410,7 @@ class ConfigConverterTest {
     companion object {
         private const val BRAND_SANS = 0x7f090001
         private const val BRAND_SERIF = 0x7f090002
+        private const val INTER = 0x7f090003
 
         /** src/types/Config.ts `Messages`. */
         val TS_MESSAGE_KEYS = setOf(

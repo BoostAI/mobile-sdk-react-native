@@ -1,6 +1,7 @@
 package com.boostai.reactnative.converters
 
 import android.content.res.Resources
+import android.util.Log
 import androidx.annotation.FontRes
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.ReadableMap
@@ -16,6 +17,8 @@ import no.boostai.sdk.ChatBackend.Objects.*
  * Converts configuration between React Native ReadableMap and Kotlin SDK Config objects
  */
 object ConfigConverter {
+    private const val TAG = "BoostAIConfigConverter"
+
     // Font registry for mapping font names to resource IDs
     private val fontRegistry = mutableMapOf<String, Int>()
 
@@ -24,6 +27,22 @@ object ConfigConverter {
      */
     fun registerFont(name: String, @FontRes resourceId: Int) {
         fontRegistry[name] = resourceId
+    }
+
+    /**
+     * Register the host app's `res/font` resource [fontName] under [name], like [registerFont].
+     * [resolveFont] looks the resource up by name and returns 0 when it does not exist (the
+     * contract of `Resources.getIdentifier`). An unknown font is ignored with a warning, keeping
+     * any font registered under [name] before. Returns whether the font was registered.
+     */
+    fun registerFontName(name: String, fontName: String, resolveFont: (String) -> Int): Boolean {
+        val resourceId = if (fontName.isBlank()) 0 else resolveFont(fontName)
+        if (resourceId == 0) {
+            Log.w(TAG, "registerFont(\"$name\"): the app has no res/font resource named \"$fontName\"; ignored")
+            return false
+        }
+        registerFont(name, resourceId)
+        return true
     }
 
     /**

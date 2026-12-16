@@ -6,10 +6,12 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.annotation.DrawableRes
 import androidx.fragment.app.Fragment
+import com.boostai.reactnative.panels.ChatActivityHooks
 import com.facebook.react.uimanager.ThemedReactContext
 import com.facebook.react.uimanager.ViewGroupManager
 import com.facebook.react.uimanager.annotations.ReactProp
 import no.boostai.sdk.UI.AgentAvatarFragment
+import no.boostai.sdk.UI.Events.BoostUIEvents
 
 /**
  * ViewManager for `<BoostAIAvatarView>`: hosts the SDK's [AgentAvatarFragment] — a floating,
@@ -34,6 +36,11 @@ class BoostAIAvatarViewManager : ViewGroupManager<BoostAIAvatarView>() {
     @ReactProp(name = "avatarImageResource")
     fun setAvatarImageResource(view: BoostAIAvatarView, resourceName: String?) {
         view.setAvatarImage(resolveImageResource(view, resourceName))
+    }
+
+    @ReactProp(name = "startConversationOnLoad", defaultBoolean = true)
+    fun setStartConversationOnLoad(view: BoostAIAvatarView, startConversationOnLoad: Boolean) {
+        view.startConversationOnLoad = startConversationOnLoad
     }
 
     override fun onDropViewInstance(view: BoostAIAvatarView) {
@@ -63,8 +70,16 @@ class BoostAIAvatarView(context: ThemedReactContext) : FragmentHostLayout(contex
     @DrawableRes
     private var avatarImageResId: Int? = null
 
+    /** Whether the chat the avatar opens starts the conversation itself (default true). */
+    var startConversationOnLoad: Boolean = true
+        set(value) {
+            field = value
+            (fragment as? RNAgentAvatarFragment)?.startConversationOnLoad = value
+        }
+
     override fun createFragment(): Fragment = RNAgentAvatarFragment().also {
         it.avatarImageResource = avatarImageResId
+        it.startConversationOnLoad = startConversationOnLoad
         it.host = this
     }
 
@@ -88,10 +103,25 @@ class BoostAIAvatarView(context: ThemedReactContext) : FragmentHostLayout(contex
  * [AgentAvatarFragment] as embedded in a React Native view. A copy re-created by FragmentManager
  * from saved state has no [host] (React Native rebuilds the view from JS), so it gets no view and
  * removes itself — see [RNChatViewFragment].
+ *
+ * The tap opens the same chat activity as the SDK's handler (the SDK's `ChatViewActivity`, as a
+ * dialog, with the live global config), plus the `startConversationOnLoad` option; the SDK's
+ * listener is replaced, not added to, so one tap opens one chat.
  */
 class RNAgentAvatarFragment : AgentAvatarFragment(null, null) {
 
     internal var host: BoostAIAvatarView? = null
+
+    var startConversationOnLoad: Boolean = true
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        imageView.setOnClickListener {
+            val activity = activity ?: return@setOnClickListener
+            startActivity(ChatActivityHooks.chatIntent(activity, customConfig, isDialog = true, startConversationOnLoad))
+            BoostUIEvents.notifyObservers(BoostUIEvents.Event.chatPanelOpened)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

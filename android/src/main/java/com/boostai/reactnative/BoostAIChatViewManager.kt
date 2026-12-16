@@ -33,6 +33,16 @@ class BoostAIChatViewManager : ViewGroupManager<BoostAIChatView>() {
         view.isDialog = isDialog
     }
 
+    @ReactProp(name = "showHeader", defaultBoolean = true)
+    fun setShowHeader(view: BoostAIChatView, showHeader: Boolean) {
+        view.showHeader = showHeader
+    }
+
+    @ReactProp(name = "startConversationOnLoad", defaultBoolean = true)
+    fun setStartConversationOnLoad(view: BoostAIChatView, startConversationOnLoad: Boolean) {
+        view.startConversationOnLoad = startConversationOnLoad
+    }
+
     override fun getCommandsMap(): Map<String, Int> = mapOf(
         COMMAND_CLOSE to 1,
         COMMAND_SHOW_SETTINGS to 2,

@@ -198,6 +198,19 @@ object MessageConverter {
         return array
     }
 
+    /**
+     * Initial props of a custom element component (`ElementRendererProps` in TS): the element in
+     * exactly the shape it has inside an `APIMessage`, its response id and whether it is the
+     * user's own message.
+     */
+    fun elementRendererProps(element: Element, responseId: String?, isClient: Boolean): WritableMap {
+        val map = Arguments.createMap()
+        map.putMap("element", elementToMap(element))
+        if (responseId != null) map.putString("responseId", responseId) else map.putNull("responseId")
+        map.putBoolean("isClient", isClient)
+        return map
+    }
+
     private fun elementToMap(element: Element): WritableMap {
         val map = Arguments.createMap()
 
