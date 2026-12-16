@@ -206,7 +206,17 @@ class RNBoostAIModule: RCTEventEmitter {
                 DispatchQueue.main.async {
                     if let error = error {
                         reject("INIT_ERROR", RNBoostAIModule.message(for: error), error)
+                    } else if let superseded = RNBoostAIModule.supersededInitializeMessage(domain, current: backend.domain) {
+                        // Like Android. The SDK stored this fetch's config regardless (`getConfig`
+                        // sets `config`); keep the current domain's.
+                        if config != nil {
+                            backend.config = RNBoostAIModule.initializedConfig(for: backend.domain)
+                        }
+                        reject("INIT_ERROR", superseded, nil)
                     } else if let config = config {
+                        // Undoes a superseded fetch's config that landed after this one.
+                        backend.config = config
+                        RNBoostAIModule.lastInitialized = (domain, config)
                         resolve(RNBoostAIConfigConverter.configToDictionary(config))
                         // The iOS SDK only notifies config observers on VAN changes; Android also
                         // publishes the initial fetch, so mirror that here.
@@ -219,6 +229,24 @@ class RNBoostAIModule: RCTEventEmitter {
                 }
             }
         }
+    }
+
+    /// The config the latest `initialize` resolved with. Main queue only.
+    private static var lastInitialized: (domain: String, config: ChatConfig)?
+
+    /// The current domain's config from `initialize`, `nil` while its fetch is still running (that
+    /// fetch sets it).
+    private static func initializedConfig(for domain: String) -> ChatConfig? {
+        guard let last = lastInitialized, last.domain == domain else { return nil }
+        return last.config
+    }
+
+    /// The rejection message for an `initialize(domain)` whose config arrived after another
+    /// `initialize` switched to `current`; `nil` when it is still the current one. Same message as
+    /// Android.
+    static func supersededInitializeMessage(_ domain: String, current: String) -> String? {
+        guard domain != current else { return nil }
+        return "initialize('\(domain)') was superseded by initialize('\(current)')"
     }
 
     @objc
@@ -761,13 +789,32 @@ class RNBoostAIModule: RCTEventEmitter {
         return inHumanChat ? .allowAndRestart : .allow
     }
 
+    /// The same for a presented panel (`openChatModal`, avatar) that was dismissed; `nil` (leave
+    /// polling alone) when it was minimized.
+    static func pollingAfterPresentedPanelDismissed(minimized: Bool, anotherPanelVisible: Bool,
+                                                    inHumanChat: Bool) -> PollingAfterPanelGone? {
+        guard !minimized else { return nil }
+        return pollingAfterChatPanelGone(anotherPanelVisible: anotherPanelVisible, inHumanChat: inHumanChat)
+    }
+
+    /// A presented panel was dismissed (see `RNBoostAIChatViewController.viewDidDisappear`). Main
+    /// queue only.
+    static func presentedPanelDismissed(minimized: Bool, anotherPanelVisible: Bool) {
+        apply(pollingAfterPresentedPanelDismissed(minimized: minimized, anotherPanelVisible: anotherPanelVisible,
+                                                  inHumanChat: isInHumanChat(ChatBackend.shared)))
+    }
+
     /// An embedded chat was closed or unmounted. Suspend (not just stop: the iOS SDK restarts the
     /// timer from every human-chat response, e.g. one in flight) unless another wrapper chat panel
     /// is on screen. Main queue only.
     static func chatPanelGone(anotherPanelVisible: Bool) {
+        apply(pollingAfterChatPanelGone(anotherPanelVisible: anotherPanelVisible,
+                                        inHumanChat: isInHumanChat(ChatBackend.shared)))
+    }
+
+    private static func apply(_ polling: PollingAfterPanelGone?) {
         let backend = ChatBackend.shared
-        switch pollingAfterChatPanelGone(anotherPanelVisible: anotherPanelVisible,
-                                         inHumanChat: isInHumanChat(backend)) {
+        switch polling {
         case .suspend:
             setPollingSuspended(true)
             backend.stopPolling()
@@ -776,6 +823,8 @@ class RNBoostAIModule: RCTEventEmitter {
         case .allowAndRestart:
             setPollingSuspended(false)
             backend.startPolling()
+        case nil:
+            break
         }
     }
 

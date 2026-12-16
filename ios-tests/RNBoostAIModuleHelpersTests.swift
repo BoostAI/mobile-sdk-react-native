@@ -8,6 +8,8 @@
 //    RNBoostAIModule.sendFeedback(_:value:resolve:reject:)     (rejection of unmapped values)
 //    RNBoostAIModule.isInHumanChat(chatStatus:poll:lastResponse:) (isInHumanChat / allowPolling)
 //    RNBoostAIModule.pollingAfterChatPanelGone(...)           (embedded chat closed / unmounted)
+//    RNBoostAIModule.pollingAfterPresentedPanelDismissed(...)  (modal / avatar chat closed or minimized)
+//    RNBoostAIModule.supersededInitializeMessage(_:current:)   (initialize overtaken by another)
 //    RNBoostAIModule.resetConversationState()                  (resetConversation, domain switch)
 //    RNBoostAIModule init                                      (JS reload clears explicit filter values)
 //    UI event names: emitted as `BoostUIEvents.Event.rawValue` (RNBoostAIModule.registerObservers), so
@@ -193,6 +195,34 @@ final class RNBoostAIModuleHelpersTests: XCTestCase {
         XCTAssertEqual(RNBoostAIModule.pollingAfterChatPanelGone(anotherPanelVisible: false, inHumanChat: true), .suspend)
         XCTAssertEqual(RNBoostAIModule.pollingAfterChatPanelGone(anotherPanelVisible: true, inHumanChat: false), .allow)
         XCTAssertEqual(RNBoostAIModule.pollingAfterChatPanelGone(anotherPanelVisible: true, inHumanChat: true), .allowAndRestart)
+    }
+
+    /// A presented panel (`openChatModal`, avatar) dismissed: the embedded-close rule; minimize
+    /// leaves polling alone.
+    func testPollingAfterPresentedPanelDismissed() {
+        for another in [false, true] {
+            for human in [false, true] {
+                XCTAssertNil(RNBoostAIModule.pollingAfterPresentedPanelDismissed(minimized: true, anotherPanelVisible: another,
+                                                                                 inHumanChat: human),
+                             "minimize keeps polling (another: \(another), human: \(human))")
+                XCTAssertEqual(RNBoostAIModule.pollingAfterPresentedPanelDismissed(minimized: false, anotherPanelVisible: another,
+                                                                                   inHumanChat: human),
+                               RNBoostAIModule.pollingAfterChatPanelGone(anotherPanelVisible: another, inHumanChat: human))
+            }
+        }
+        XCTAssertEqual(RNBoostAIModule.pollingAfterPresentedPanelDismissed(minimized: false, anotherPanelVisible: false,
+                                                                           inHumanChat: true), .suspend)
+        XCTAssertEqual(RNBoostAIModule.pollingAfterPresentedPanelDismissed(minimized: false, anotherPanelVisible: true,
+                                                                           inHumanChat: true), .allowAndRestart)
+    }
+
+    // MARK: - initialize superseded
+
+    /// Same message as Android's `BoostAIModule.initialize`.
+    func testSupersededInitializeMessage() {
+        XCTAssertNil(RNBoostAIModule.supersededInitializeMessage("a.boost.ai", current: "a.boost.ai"))
+        XCTAssertEqual(RNBoostAIModule.supersededInitializeMessage("a.boost.ai", current: "b.boost.ai"),
+                       "initialize('a.boost.ai') was superseded by initialize('b.boost.ai')")
     }
 
     // MARK: - Conversation reset

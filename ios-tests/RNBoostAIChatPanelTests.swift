@@ -75,6 +75,7 @@ final class RNBoostAIChatPanelTests: XCTestCase {
     private let backend = ChatBackend.shared
     private var savedDomain = ""
     private var savedConfig: ChatConfig?
+    private var savedPollInterval: TimeInterval = 0
 
     private static func responseJSON(id: String, text: String) -> String {
         #"{ "conversation": { "id": "conv-1", "reference": "ref", "state": { "chat_status": "virtual_agent", "allow_delete_conversation": true } }, "response": { "id": "\#(id)", "source": "bot", "language": "en-US", "date_created": "2026-12-16T10:00:00.000", "elements": [ { "type": "text", "payload": { "text": "\#(text)" } } ] } }"#
@@ -85,6 +86,7 @@ final class RNBoostAIChatPanelTests: XCTestCase {
         URLProtocol.registerClass(ChatStubProtocol.self)
         savedDomain = backend.domain
         savedConfig = backend.config
+        savedPollInterval = backend.pollInterval
         backend.domain = "chat-stub.invalid"
         // `onReady` answers from the cached config, so no config request is made.
         backend.config = try decodeServerConfig("{}")
@@ -96,6 +98,7 @@ final class RNBoostAIChatPanelTests: XCTestCase {
         RNBoostAIModule.resetConversationState()
         backend.domain = savedDomain
         backend.config = savedConfig
+        backend.pollInterval = savedPollInterval
         super.tearDown()
     }
 
@@ -322,5 +325,197 @@ final class RNBoostAIChatPanelTests: XCTestCase {
         XCTAssertTrue(RNBoostAIModule.isPollingSuspended)
         RNBoostAIModule.chatPanelGone(anotherPanelVisible: RNBoostAIChatPanels.isAnotherPanelVisible(excluding: gone))
         XCTAssertFalse(RNBoostAIModule.isPollingSuspended, "the visible panel lifts the suspension")
+    }
+
+    // MARK: - Polling after a presented panel goes away
+    //
+    // A hostless test bundle has no UIApplication, so UIKit never completes a presentation. The
+    // panels below are presented-style (`isEmbedded: false`) but not presented, and their
+    // disappearance is driven with appearance transitions: to the panel that is what a dismissal
+    // looks like (`viewDidDisappear` with no presenter). The SDK header hook for minimize and the
+    // real close/swipe/minimize paths are verified on the simulator (docs/TESTING.md).
+
+    private static func humanChatJSON(id: String) -> String {
+        #"{ "conversation": { "id": "conv-1", "reference": "ref", "state": { "chat_status": "in_human_chat_queue", "poll": true, "allow_delete_conversation": true } }, "response": { "id": "\#(id)", "source": "bot", "language": "en-US", "date_created": "2026-12-16T10:00:00.000", "elements": [ { "type": "text", "payload": { "text": "In the queue" } } ] } }"#
+    }
+
+    private var polls: Int {
+        return ChatStubProtocol.recorded.filter { $0 == "POLL" }.count
+    }
+
+    /// A conversation in the human-chat queue whose every reply says `poll: true`, polled every 0.1 s.
+    private func enterHumanChat() {
+        ChatStubProtocol.reset(response: Self.humanChatJSON(id: "h1"))
+        backend.pollInterval = 0.1
+        backend.start()
+        waitUntil("the SDK polls") { self.polls >= 2 }
+        XCTAssertTrue(RNBoostAIModule.isInHumanChat(backend))
+    }
+
+    /// Replies leave human chat (so a POLL still in flight stops the timer), then the reset.
+    private func leaveHumanChat() {
+        ChatStubProtocol.reset(response: Self.responseJSON(id: "end", text: "Bye"))
+        RNBoostAIModule.resetConversationState()
+        settle(0.3)
+    }
+
+    private func presentedStylePanel() -> RNBoostAIChatViewController {
+        let panel = RNBoostAIChatViewController(customConfig: nil, isEmbedded: false, isDialog: true,
+                                                startConversationOnLoad: true)
+        panel.loadViewIfNeeded()
+        panel.beginAppearanceTransition(true, animated: false)
+        panel.endAppearanceTransition()
+        return panel
+    }
+
+    enum SDKStop {
+        /// Minimize: the SDK leaves the timer alone.
+        case none
+        /// Close button: the SDK stops the timer, then the panel disappears.
+        case beforeDisappearing
+        /// Swipe: UIKit calls the SDK's `presentationControllerDidDismiss` after `viewDidDisappear`.
+        case afterDisappearing
+    }
+
+    private func dismiss(_ panel: RNBoostAIChatViewController, sdkStop: SDKStop) {
+        if sdkStop == .beforeDisappearing { backend.stopPolling() }
+        panel.beginAppearanceTransition(false, animated: false)
+        panel.endAppearanceTransition()
+        if sdkStop == .afterDisappearing { backend.stopPolling() }
+        settle(0.05)
+    }
+
+    /// POLLs sent while polling should be stopped: the reply to one POLL in flight (the SDK
+    /// restarts its timer from any human-chat reply), then several poll intervals.
+    private func pollsAfterAReplyInFlight() -> Int {
+        settle(0.2)  // a POLL sent before the close has been answered
+        let before = polls
+        backend.poll()
+        settle(0.6)
+        return polls - before - 1
+    }
+
+    func testClosingAPresentedPanelSuspendsPollingAlsoWithAReplyInFlight() {
+        enterHumanChat()
+        defer { leaveHumanChat() }
+        let panel = presentedStylePanel()
+
+        dismiss(panel, sdkStop: .beforeDisappearing)
+
+        XCTAssertTrue(RNBoostAIModule.isPollingSuspended)
+        XCTAssertEqual(pollsAfterAReplyInFlight(), 0, "no POLL with no chat panel on screen")
+        XCTAssertTrue(RNBoostAIModule.isInHumanChat(backend), "still in the queue")
+    }
+
+    func testSwipingAPresentedPanelAwaySuspendsPolling() {
+        enterHumanChat()
+        defer { leaveHumanChat() }
+        let panel = presentedStylePanel()
+
+        dismiss(panel, sdkStop: .afterDisappearing)
+
+        XCTAssertTrue(RNBoostAIModule.isPollingSuspended)
+        XCTAssertEqual(pollsAfterAReplyInFlight(), 0)
+    }
+
+    func testMinimizingAPresentedPanelKeepsPolling() {
+        enterHumanChat()
+        defer { leaveHumanChat() }
+        let panel = presentedStylePanel()
+
+        panel.presentedMinimizeTapped()  // what the SDK's minimize button also triggers
+        dismiss(panel, sdkStop: .none)
+
+        XCTAssertFalse(RNBoostAIModule.isPollingSuspended)
+        let before = polls
+        settle(0.5)
+        XCTAssertGreaterThan(polls, before, "the conversation keeps polling while minimized")
+    }
+
+    /// A minimize that never led to a dismissal (the panel appeared again) does not turn a later
+    /// close into a minimize.
+    func testCloseAfterAnAbandonedMinimizeSuspends() {
+        enterHumanChat()
+        defer { leaveHumanChat() }
+        let panel = presentedStylePanel()
+        panel.presentedMinimizeTapped()
+        panel.beginAppearanceTransition(true, animated: false)
+        panel.endAppearanceTransition()
+
+        dismiss(panel, sdkStop: .beforeDisappearing)
+        XCTAssertTrue(RNBoostAIModule.isPollingSuspended)
+    }
+
+    /// A page sheet swiped away over a visible embedded chat: the presenter gets no `viewWillAppear`,
+    /// so without the hand-back (after the SDK's late stop) the embedded chat would stop polling.
+    func testClosingAPresentedPanelOverAVisibleEmbeddedChatKeepsItPolling() {
+        enterHumanChat()
+        defer { leaveHumanChat() }
+        let embedded = RNBoostAIChatViewController(customConfig: nil, isEmbedded: true, isDialog: false,
+                                                   startConversationOnLoad: true)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = UINavigationController(rootViewController: embedded)
+        window.isHidden = false
+        window.layoutIfNeeded()  // the navigation controller adds the embedded panel's view
+        defer { window.isHidden = true }
+        XCTAssertNotNil(embedded.viewIfLoaded?.window)
+        let panel = presentedStylePanel()
+        XCTAssertTrue(RNBoostAIChatPanels.isAnotherPanelVisible(excluding: panel))
+
+        dismiss(panel, sdkStop: .afterDisappearing)
+
+        XCTAssertFalse(RNBoostAIModule.isPollingSuspended)
+        let before = polls
+        settle(0.5)
+        XCTAssertGreaterThan(polls, before, "the embedded chat keeps polling")
+    }
+
+    /// Embedded panels are handled by their container (close/unmount), not by disappearing: an
+    /// embedded chat scrolled off or covered must not suspend anything.
+    func testEmbeddedPanelDisappearingLeavesPollingAlone() {
+        enterHumanChat()
+        defer { leaveHumanChat() }
+        let embedded = RNBoostAIChatViewController(customConfig: nil, isEmbedded: true, isDialog: false,
+                                                   startConversationOnLoad: true)
+        embedded.loadViewIfNeeded()
+        embedded.beginAppearanceTransition(true, animated: false)
+        embedded.endAppearanceTransition()
+
+        dismiss(embedded, sdkStop: .none)
+        XCTAssertFalse(RNBoostAIModule.isPollingSuspended)
+    }
+
+    // MARK: - Settings menu commands
+
+    private func menus(of panel: RNBoostAIChatViewController) -> Int {
+        return panel.children.filter { $0 is MenuViewController }.count
+    }
+
+    /// The SDK's `showMenu` stacks a second menu and `hideMenu` removes only the newest.
+    func testShowSettingsTwiceOpensOneMenuAndHideSettingsClosesIt() {
+        let panel = RNBoostAIChatViewController(customConfig: nil, isEmbedded: true, isDialog: false,
+                                                startConversationOnLoad: false)
+        panel.loadViewIfNeeded()
+        var events: [BoostUIEvents.Event] = []
+        let token = BoostUIEvents.shared.addEventObserver(self) { event, _ in
+            if event == .menuOpened || event == .menuClosed { events.append(event) }
+        }
+        defer { token.cancel() }
+
+        panel.showSettingsMenu()
+        panel.showSettingsMenu()
+        XCTAssertEqual(menus(of: panel), 1)
+        XCTAssertNotNil(panel.menuViewController)
+
+        panel.hideSettingsMenu()
+        panel.hideSettingsMenu()  // while the menu fades out
+        waitUntil("menu removed") { panel.menuViewController == nil }
+        XCTAssertEqual(menus(of: panel), 0)
+
+        panel.hideSettingsMenu()  // nothing open
+        XCTAssertEqual(events, [.menuOpened, .menuClosed])
+
+        panel.showSettingsMenu()  // opens again after a close
+        XCTAssertEqual(menus(of: panel), 1)
     }
 }

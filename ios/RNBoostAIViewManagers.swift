@@ -31,7 +31,7 @@ class BoostAIChatViewManager: RCTViewManager {
         }
     }
 
-    private func withChatViewController(_ reactTag: NSNumber, _ action: @escaping (ChatViewController) -> Void) {
+    private func withChatViewController(_ reactTag: NSNumber, _ action: @escaping (RNBoostAIChatViewController) -> Void) {
         withContainer(reactTag) { view in
             if let chatVC = view.chatViewController {
                 action(chatVC)
@@ -46,12 +46,12 @@ class BoostAIChatViewManager: RCTViewManager {
 
     @objc
     func showSettings(_ reactTag: NSNumber) {
-        withChatViewController(reactTag) { $0.showMenu() }
+        withChatViewController(reactTag) { $0.showSettingsMenu() }
     }
 
     @objc
     func hideSettings(_ reactTag: NSNumber) {
-        withChatViewController(reactTag) { $0.hideMenu() }
+        withChatViewController(reactTag) { $0.hideSettingsMenu() }
     }
 
     @objc

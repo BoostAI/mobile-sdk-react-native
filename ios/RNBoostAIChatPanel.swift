@@ -40,6 +40,9 @@ final class RNBoostAIChatViewController: ChatViewController, ChatViewControllerD
     private(set) var isInputHeld = false
     /// Set while `attachToConversation` runs the SDK's `startOrResumeConversation`.
     private var isAttaching = false
+    /// Presented panels: the SDK's minimize button was tapped, so the dismissal that follows is a
+    /// minimize (polling carries on), not a close.
+    private var isMinimizing = false
 
     init(customConfig: ChatConfig?, isEmbedded: Bool, isDialog: Bool, startConversationOnLoad: Bool) {
         self.isEmbedded = isEmbedded
@@ -95,7 +98,40 @@ final class RNBoostAIChatViewController: ChatViewController, ChatViewControllerD
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)  // rebuilds the header items
+        isMinimizing = false
         applyHeaderPolicy()
+    }
+
+    /// A presented panel (`openChatModal`, avatar) went away: close button, swipe, the dismissal
+    /// after deleting the conversation or after the feedback sheet, or the app dismissing it. The
+    /// SDK only stops the poll timer there, and restarts it from any human-chat response (e.g. one
+    /// in flight), so polling would carry on with no chat on screen. Same rule as an embedded close
+    /// (`chatPanelGone`): suspend, unless another wrapper panel is on screen (allow, and restart in
+    /// human chat; a sheet's dismissal gives its presenter no `viewWillAppear`, so an embedded chat
+    /// under it would otherwise stay stopped). Minimize keeps polling, like the SDK.
+    ///
+    /// One main-queue hop later: after a swipe, UIKit calls the SDK's `presentationControllerDidDismiss`
+    /// (which stops the timer) after `viewDidDisappear`, and a restart must come after that stop.
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        guard !isEmbedded, isDismissed else { return }
+        let minimized = isMinimizing
+        isMinimizing = false
+        DispatchQueue.main.async { [weak self] in
+            RNBoostAIModule.presentedPanelDismissed(
+                minimized: minimized,
+                anotherPanelVisible: RNBoostAIChatPanels.isAnotherPanelVisible(excluding: self))
+        }
+    }
+
+    /// Being dismissed (or already dismissed), as opposed to covered by something it presented
+    /// (file picker, in-app browser).
+    private var isDismissed: Bool {
+        var outermost: UIViewController = self
+        while let parent = outermost.parent {
+            outermost = parent
+        }
+        return outermost.isBeingDismissed || outermost.presentingViewController == nil
     }
 
     override func start(userToken: String? = nil, customPayload: AnyCodable? = nil) {
@@ -130,6 +166,27 @@ final class RNBoostAIChatViewController: ChatViewController, ChatViewControllerD
         super.setBackendProperties(config: config)
         backend.userToken = userToken
     }
+
+    // MARK: - Settings menu (view commands)
+
+    /// `showSettings`: the SDK's `showMenu` adds another menu on top of an open one, and `hideMenu`
+    /// only removes the newest, which would leave one that cannot be closed. While a menu fades out
+    /// (`hideMenu` clears `menuViewController` only after its animation) this is a no-op too: a new
+    /// menu would be dropped from `menuViewController` by that animation's completion.
+    func showSettingsMenu() {
+        guard menuViewController == nil else { return }
+        showMenu()
+    }
+
+    /// `hideSettings`: only when a menu is open and not already fading out (a second `hideMenu`
+    /// would publish `menuClosed` again).
+    func hideSettingsMenu() {
+        guard let menu = menuViewController, menu !== menuBeingHidden else { return }
+        menuBeingHidden = menu
+        hideMenu()
+    }
+
+    private weak var menuBeingHidden: MenuViewController?
 
     /// Opened with `startConversationOnLoad: false` and not started yet.
     var isWaitingForStart: Bool {
@@ -201,7 +258,19 @@ final class RNBoostAIChatViewController: ChatViewController, ChatViewControllerD
             // Same position as the SDK's: first (right-most)
             items.insert(contentsOf: own, at: 0)
         }
+        if !isEmbedded && isDialog {
+            // The SDK's `minimizeSelf` is not overridable: note the tap next to it (adding the
+            // same target/action again is a no-op).
+            for item in items where actions(of: item).contains(Self.sdkMinimizeAction) {
+                (item.customView as? UIButton)?.addTarget(self, action: #selector(presentedMinimizeTapped),
+                                                         for: .touchUpInside)
+            }
+        }
         navigationItem.rightBarButtonItems = items
+    }
+
+    @objc func presentedMinimizeTapped() {
+        isMinimizing = true
     }
 
     private func actions(of item: UIBarButtonItem) -> Set<String> {
