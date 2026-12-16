@@ -334,3 +334,36 @@ describe('setElementRenderer', () => {
     expect(nativeBoostAI.setElementRenderer).toHaveBeenCalledWith(null);
   });
 });
+
+describe('setter argument validation', () => {
+  let warn: jest.SpyInstance;
+  beforeEach(() => {
+    warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => warn.mockRestore());
+
+  it.each([
+    ['setFilterValues', 'notarray'],
+    ['setFilterValues', ['a', 1]],
+    ['setCustomPayload', 'str'],
+    ['setCustomPayload', [1, 2]],
+    ['setVanId', '12'],
+    ['setVanId', Number.NaN],
+    ['setClean', 'yes'],
+    ['setLanguageCode', null],
+    ['setUrlHandling', 'x'],
+  ])('%s(%j) is ignored with a warning instead of reaching native', (method, value) => {
+    (BoostAI as unknown as Record<string, (v: unknown) => void>)[method](value);
+    expect((nativeBoostAI as unknown as Record<string, jest.Mock>)[method]).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([['setUserToken'], ['setFilterValues'], ['setCustomPayload'], ['setUrlHandling']])(
+    '%s(undefined) clears like null',
+    (method) => {
+      (BoostAI as unknown as Record<string, (v: unknown) => void>)[method](undefined);
+      expect((nativeBoostAI as unknown as Record<string, jest.Mock>)[method]).toHaveBeenCalledWith(null);
+      expect(warn).not.toHaveBeenCalled();
+    }
+  );
+});

@@ -43,6 +43,34 @@ const BoostAIModuleNative = NativeBoostAI;
 // Event emitter for native events
 const eventEmitter = new NativeEventEmitter(BoostAIModuleNative as any);
 
+type ArgKind = 'string' | 'string?' | 'number' | 'boolean' | 'object?' | 'stringArray?';
+
+/**
+ * Setters are fire-and-forget. The native modules type-check their arguments differently (Android's
+ * generated code throws synchronously on a wrong type, iOS ignores it), so check here and ignore a wrong
+ * type with a warning on both platforms.
+ */
+function isValidArg(method: string, value: unknown, kind: ArgKind): boolean {
+  const nullable = kind.endsWith('?');
+  const base = nullable ? kind.slice(0, -1) : kind;
+  let ok: boolean;
+  if (value === null || value === undefined) {
+    ok = nullable; // undefined is forwarded as null
+  } else if (base === 'object') {
+    ok = typeof value === 'object' && !Array.isArray(value);
+  } else if (base === 'stringArray') {
+    ok = Array.isArray(value) && value.every((v) => typeof v === 'string');
+  } else if (base === 'number') {
+    ok = typeof value === 'number' && Number.isFinite(value);
+  } else {
+    ok = typeof value === base;
+  }
+  if (!ok) {
+    console.warn(`[BoostAI] ${method}: ignoring invalid argument ${JSON.stringify(value)} (expected ${kind})`);
+  }
+  return ok;
+}
+
 /**
  * Boost.ai SDK for React Native
  */
@@ -116,7 +144,9 @@ class BoostAIModuleClass {
    * @param languageCode - BCP-47 language code (e.g., "en-US")
    */
   setLanguageCode(languageCode: string): void {
-    BoostAIModuleNative.setLanguageCode(languageCode);
+    if (isValidArg('setLanguageCode', languageCode, 'string')) {
+      BoostAIModuleNative.setLanguageCode(languageCode);
+    }
   }
 
   /**
@@ -124,7 +154,9 @@ class BoostAIModuleClass {
    * @param userToken - User token
    */
   setUserToken(userToken: string | null): void {
-    BoostAIModuleNative.setUserToken(userToken);
+    if (isValidArg('setUserToken', userToken, 'string?')) {
+      BoostAIModuleNative.setUserToken(userToken ?? null);
+    }
   }
 
   /**
@@ -132,7 +164,9 @@ class BoostAIModuleClass {
    * @param conversationId - Conversation ID
    */
   setConversationId(conversationId: string | null): void {
-    BoostAIModuleNative.setConversationId(conversationId);
+    if (isValidArg('setConversationId', conversationId, 'string?')) {
+      BoostAIModuleNative.setConversationId(conversationId ?? null);
+    }
   }
 
   /**
@@ -148,7 +182,9 @@ class BoostAIModuleClass {
    * @param enabled - Whether to enable certificate pinning
    */
   setCertificatePinningEnabled(enabled: boolean): void {
-    BoostAIModuleNative.setCertificatePinningEnabled(enabled);
+    if (isValidArg('setCertificatePinningEnabled', enabled, 'boolean')) {
+      BoostAIModuleNative.setCertificatePinningEnabled(enabled);
+    }
   }
 
   /**
@@ -185,7 +221,9 @@ class BoostAIModuleClass {
    * @param payload - Arbitrary JSON object, or null to clear
    */
   setCustomPayload(payload: Record<string, unknown> | null): void {
-    BoostAIModuleNative.setCustomPayload(payload);
+    if (isValidArg('setCustomPayload', payload, 'object?')) {
+      BoostAIModuleNative.setCustomPayload(payload ?? null);
+    }
   }
 
   /**
@@ -195,57 +233,79 @@ class BoostAIModuleClass {
    * @param values - Array of filter value strings, or `null` to clear (config values apply again)
    */
   setFilterValues(values: string[] | null): void {
-    BoostAIModuleNative.setFilterValues(values);
+    if (isValidArg('setFilterValues', values, 'stringArray?')) {
+      BoostAIModuleNative.setFilterValues(values ?? null);
+    }
   }
 
   /** Set the conversation reference string */
   setReference(reference: string): void {
-    BoostAIModuleNative.setReference(reference);
+    if (isValidArg('setReference', reference, 'string')) {
+      BoostAIModuleNative.setReference(reference);
+    }
   }
 
   /** Set the VAN id */
   setVanId(vanId: number): void {
-    BoostAIModuleNative.setVanId(vanId);
+    if (isValidArg('setVanId', vanId, 'number')) {
+      BoostAIModuleNative.setVanId(vanId);
+    }
   }
 
   /** Set the human-chat skill */
   setSkill(skill: string | null): void {
-    BoostAIModuleNative.setSkill(skill);
+    if (isValidArg('setSkill', skill, 'string?')) {
+      BoostAIModuleNative.setSkill(skill ?? null);
+    }
   }
 
   /** Set the human-chat poll interval in milliseconds */
   setPollInterval(intervalMs: number): void {
-    BoostAIModuleNative.setPollInterval(intervalMs);
+    if (isValidArg('setPollInterval', intervalMs, 'number')) {
+      BoostAIModuleNative.setPollInterval(intervalMs);
+    }
   }
 
   /** Request clean (plain-text) responses instead of HTML */
   setClean(clean: boolean): void {
-    BoostAIModuleNative.setClean(clean);
+    if (isValidArg('setClean', clean, 'boolean')) {
+      BoostAIModuleNative.setClean(clean);
+    }
   }
 
   /** Allow the conversation to be deleted (affects stop/delete behavior) */
   setAllowDeleteConversation(allow: boolean): void {
-    BoostAIModuleNative.setAllowDeleteConversation(allow);
+    if (isValidArg('setAllowDeleteConversation', allow, 'boolean')) {
+      BoostAIModuleNative.setAllowDeleteConversation(allow);
+    }
   }
 
   /** Allow the SDK to automatically reset local state on stop/delete */
   setAllowAutomaticResetConversationState(allow: boolean): void {
-    BoostAIModuleNative.setAllowAutomaticResetConversationState(allow);
+    if (isValidArg('setAllowAutomaticResetConversationState', allow, 'boolean')) {
+      BoostAIModuleNative.setAllowAutomaticResetConversationState(allow);
+    }
   }
 
   /** Set the maximum number of input characters */
   setMaxInputChars(maxChars: number): void {
-    BoostAIModuleNative.setMaxInputChars(maxChars);
+    if (isValidArg('setMaxInputChars', maxChars, 'number')) {
+      BoostAIModuleNative.setMaxInputChars(maxChars);
+    }
   }
 
   /** Set the privacy policy URL */
   setPrivacyPolicyUrl(url: string): void {
-    BoostAIModuleNative.setPrivacyPolicyUrl(url);
+    if (isValidArg('setPrivacyPolicyUrl', url, 'string')) {
+      BoostAIModuleNative.setPrivacyPolicyUrl(url);
+    }
   }
 
   /** Set the Accept-Language header sent with requests */
   setAcceptLanguageHeader(header: string | null): void {
-    BoostAIModuleNative.setAcceptLanguageHeader(header);
+    if (isValidArg('setAcceptLanguageHeader', header, 'string?')) {
+      BoostAIModuleNative.setAcceptLanguageHeader(header ?? null);
+    }
   }
 
   // ==================== Secure Chat ====================
@@ -546,7 +606,9 @@ class BoostAIModuleClass {
    * default (in-app browser, nothing intercepted).
    */
   setUrlHandling(config: UrlHandlingConfig | null): void {
-    BoostAIModuleNative.setUrlHandling(config);
+    if (isValidArg('setUrlHandling', config, 'object?')) {
+      BoostAIModuleNative.setUrlHandling(config ?? null);
+    }
   }
 
   /**
