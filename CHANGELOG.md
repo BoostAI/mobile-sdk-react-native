@@ -22,6 +22,10 @@ Brings iOS and Android to feature parity with each other and with the native Boo
   `FunctionType` include `'unknown'`.
 - `BoostAIChatView`'s `customConfig` prop is deprecated: it never reached native. Use
   `BoostAI.setCustomConfig()` before mounting the view.
+- `BoostAIChatView` now shows the chat header (title, filter picker, menu) by default. If your app draws its own
+  header above the view, set `showHeader={false}` to avoid two headers.
+- `sendConversationFeedback(rating)` sends 1 for any rating > 0 and 0 otherwise (the SDKs only support thumbs
+  up/down).
 
 ### Fixed
 

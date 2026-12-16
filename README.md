@@ -250,7 +250,13 @@ BoostAI.registerFont('brand', { android: 'inter_regular', ios: 'Inter-Regular' }
   system handler. On Android, buttons inside carousels and generic cards bypass the SDK's link hook and can't be
   intercepted; on iOS the privacy-policy link in the chat menu can't.
 - `isDialog` minimize removes an embedded chat on both platforms (like close, but publishes
-  `chatPanelMinimized`).
+  `chatPanelMinimized`, and the conversation and human-chat polling continue).
+- "Delete conversation" in the chat menu: iOS closes the panel (`chatPanelClosed`); Android keeps it open and
+  starts a new conversation.
+- Fonts in message text: on iOS, bot messages rendered as HTML only take the font *family* from
+  `styling.fonts` (the SDK's HTML styling sets its own weight); buttons, links and the input use the full font.
+- Android: while an element renderer is set, `AppState` stays `active` while the chat screen is open. Without a
+  renderer, Android's chat screen is a separate activity and `AppState` may report `background`.
 - `suspendPolling`: the Android SDK ignores responses that arrive while polling is suspended. The iOS SDK
   restarts the poll timer itself on every human-chat response, so the wrapper stops it again right away.
   No POLL is sent, but the timer is briefly created. Opening a chat panel lifts the suspension on both
@@ -259,8 +265,9 @@ BoostAI.registerFont('brand', { android: 'inter_regular', ios: 'Inter-Regular' }
 
 ## Known limitations
 
-- A chat panel that is already open does not pick up a later `setCustomConfig` (header, filters, colours,
-  language). Call `BoostAI.resetConversation()` and open the chat again to switch market or language.
+- A chat panel that is already open does not reliably pick up a later `setCustomConfig` (header, filters,
+  colours, language; on Android some header and screen styling is re-read, the rest isn't). Call
+  `BoostAI.resetConversation()` and open the chat again to switch market or language.
 - Not exposed from the native SDKs: replacing the SDK's settings menu, feedback screen or whole response
   views (only per-element rendering); `Response.isTempId`; `clientTimezone`; sending arbitrary raw commands;
   read-only backend state getters (`chatStatus`, `isBlocked`, …); a custom avatar image or size on iOS
