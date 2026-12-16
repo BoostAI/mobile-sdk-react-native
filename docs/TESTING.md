@@ -157,7 +157,7 @@ conversation, has a 20 s timeout (a hung native promise reports `FAIL TIMEOUT`),
 
 Still manual (need a human, a human-chat agent or real credentials): `loginEvent` with a real user
 token, human chat (`poll`, `sendSmartReply`, `sendHumanChatMessage` in human mode), `sendFiles`
-(Android: see `tasks.md` for the run-as trick; iOS: not implemented), `registerFont` (Android only),
+(Android: see `tasks.md` for the run-as trick; iOS sim: write the file into `xcrun simctl get_app_container <udid> <bundle id> data`), `registerFont` (Android only),
 UI events from specific taps (feedback thumbs, menu, links), embedded `BoostAIChatView` commands
 (Test Bench FULLSCREEN tab), avatar view, inset/edge-to-edge rendering.
 
@@ -200,7 +200,7 @@ Legend: **J** = JS unit, **N** = native unit (A = Android, I = iOS), **D** = on-
 | `setConversationId(id\|null)` | ✔ | | 24 | | Next `resume()` resumes that id |
 | `getConversationId()` | ✔ | | 08, 23 | | Equals `start().conversation.id`; `null` after `resetConversation()` |
 | `setCertificatePinningEnabled(b)` | ✔ | | 34 | | No throw |
-| `registerFont(name, resId)` | ✔ | | | ✔ | Android: font usable from `styling.fonts`; iOS: documented no-op |
+| `registerFont(name, resId)` | ✔ | | | ✔ | Android: font usable from `styling.fonts`; iOS: documented no-op (iOS `styling.fonts` are PostScript names, decoded + read back in XCTest `RNBoostAIConfigConverterTests`) |
 | `setCustomPayload(obj\|null)` | ✔ | A/I (JSON) | 34 | | Nested objects/arrays/numbers preserved; `null` clears |
 | `setFilterValues(arr\|null)` | ✔ | | 35, 38 | ✔ | Array overrides config filter values; `null` clears → config values apply again; `[]` is kept as empty (not `null`) |
 | `setReference(s)` | ✔ | | 34 | | No throw |
@@ -226,7 +226,9 @@ Legend: **J** = JS unit, **N** = native unit (A = Android, I = iOS), **D** = on-
 | `sendFeedback(id, n)` | ✔ | | 16–21 | | JS maps `positive`→1, `negative`→-1, `remove_positive`→0, `remove_negative`→-2 and rejects unknown strings; native maps 1/-1/0/-2 to the SDK enum and **rejects other numbers with `FEEDBACK_ERROR`** |
 | `sendConversationFeedback(r, t\|null)` | ✔ | | 22 | | Omitted/empty text → `null` |
 | `poll()` / `pollStop()` | ✔ | | 31, 32 | ✔ | `poll` outside human chat rejects with non-empty message + code; `pollStop` resolves |
-| `sendFiles(files, msg\|null)` | ✔ | | | ✔ | Android implemented; iOS rejects `NOT_IMPLEMENTED` (SDK upload API internal) — documented divergence |
+| `startPolling` / `stopPolling` / `suspendPolling` / `allowPolling` | ✔ | | | ✔ | No throw. `suspendPolling` keeps the timer stopped until `allowPolling`/`startPolling`/a chat panel opens. `allowPolling` restarts it only in human chat. iOS implements suspend/allow in the wrapper (see README) |
+| `isInHumanChat()` | ✔ | I | | ✔ | Android SDK 1.3.2 definition: queue/assigned → sticky `poll` flag; unrecognised status → last response's `poll`; virtual agent → `false`. iOS mapping in XCTest `RNBoostAIModuleHelpersTests`; `false` in virtual-agent mode on the sim |
+| `sendFiles(files, msg\|null)` | ✔ | I | | ✔ | Upload to `fileUploadServiceEndpointUrl`, then post FILES. Codes `FILE_ERROR` / `FILE_UPLOAD_ERROR` / `FILE_SEND_ERROR` on both. iOS uploads in the wrapper (mirror of SDK 1.3.5 `uploadFilesToAPI`); multipart body, name/MIME derivation and FILE_ERROR paths covered by XCTest `RNBoostAIFileUploadTests`. sdk.boost.ai answers FILES with "Not in an entity event" outside a file-request flow (`FILE_SEND_ERROR`) |
 | `downloadConversation(t\|null)` | ✔ | | 30 | | Resolves `{download: string}` |
 | `getMessages()` | ✔ | | 29 | | Array of the conversation's messages, same element shape on both |
 | `openChatModal(cfg\|null)` | ✔ | | 38 | ✔ | Opens native chat with the given config, else the `setCustomConfig` one; closing it must not close the host screen |

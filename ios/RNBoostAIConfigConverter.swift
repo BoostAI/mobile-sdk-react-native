@@ -45,7 +45,8 @@ class RNBoostAIConfigConverter {
     /// keys while JS sends camelCase, so the `messages` sub-dicts are rewritten before decoding
     /// (chatPanel/styling/settings already use camelCase CodingKeys and decode as-is).
     /// Invalid colours are dropped with a warning instead of failing the whole config.
-    /// `styling.fonts` is not decodable by the SDK (UIFont is set programmatically only) and is ignored.
+    /// `styling.fonts` is not decodable by the SDK (UIFont is set programmatically only), so it is
+    /// built here from font PostScript names (see `fonts(from:)`).
     static func chatConfig(from dict: [String: Any]) throws -> ChatConfig {
         var normalized = dict
         if let messages = dict["messages"] as? [String: Any] {
@@ -85,7 +86,58 @@ class RNBoostAIConfigConverter {
                 config.messages?.languages[lang] = decoded
             }
         }
+
+        if let fontsDict = dig(dict, "chatPanel", "styling", "fonts") as? [String: Any],
+           let fonts = fonts(from: fontsDict) {
+            config.chatPanel?.styling?.fonts = fonts
+        }
         return config
+    }
+
+    private static func dig(_ dict: [String: Any], _ path: String...) -> Any? {
+        return path.reduce(dict as Any?) { node, key in (node as? [String: Any])?[key] }
+    }
+
+    // MARK: - Fonts
+
+    /// JS font key → the SDK's default font for that text style (`ChatConfig.Defaults.Styling.Fonts`).
+    /// A custom font is used at the default's point size.
+    static let fontDefaults: [(key: String, defaultFont: UIFont, keyPath: WritableKeyPath<Fonts, UIFont?>)] = [
+        ("bodyFont", ChatConfig.Defaults.Styling.Fonts.bodyFont, \.bodyFont),
+        ("headlineFont", ChatConfig.Defaults.Styling.Fonts.headlineFont, \.headlineFont),
+        ("footnoteFont", ChatConfig.Defaults.Styling.Fonts.footnoteFont, \.footnoteFont),
+        ("menuItemFont", ChatConfig.Defaults.Styling.Fonts.menuItemFont, \.menuItemFont),
+    ]
+
+    /// `styling.fonts` values are font PostScript names (e.g. `HelveticaNeue-Bold`). A name that
+    /// does not resolve to an installed font keeps the SDK default and logs a warning. Nil when no
+    /// font resolved.
+    static func fonts(from dict: [String: Any]) -> Fonts? {
+        var fonts = Fonts()
+        var any = false
+        for entry in fontDefaults {
+            guard let value = dict[entry.key], !(value is NSNull) else { continue }
+            guard let name = value as? String,
+                  let font = UIFont(name: name, size: entry.defaultFont.pointSize) else {
+                NSLog("[BoostAI] Ignoring chatPanel.styling.fonts.%@ = %@: no installed font with that PostScript name; using the default font",
+                      entry.key, String(describing: value))
+                continue
+            }
+            fonts[keyPath: entry.keyPath] = font
+            any = true
+        }
+        return any ? fonts : nil
+    }
+
+    /// Read-back: each set font's PostScript name.
+    static func fontsToDictionary(_ fonts: Fonts) -> [String: Any] {
+        var dict: [String: Any] = [:]
+        for entry in fontDefaults {
+            if let font = fonts[keyPath: entry.keyPath] {
+                dict[entry.key] = font.fontName
+            }
+        }
+        return dict
     }
 
     private static let colorPattern = try! NSRegularExpression(pattern: "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
@@ -212,10 +264,17 @@ class RNBoostAIConfigConverter {
         return dict
     }
 
-    /// Fonts and `panelScrollbarStyle` are not representable in the JSON config (the SDK sets them
-    /// programmatically only), so they are not read back.
+    /// `panelScrollbarStyle` is not representable in the JSON config (the SDK sets it
+    /// programmatically only), so it is not read back. Fonts are read back as PostScript names.
     private static func stylingToDictionary(_ styling: Styling) -> [String: Any] {
         var dict: [String: Any] = [:]
+
+        if let fonts = styling.fonts {
+            let fontsDict = fontsToDictionary(fonts)
+            if !fontsDict.isEmpty {
+                dict["fonts"] = fontsDict
+            }
+        }
 
         if let pace = styling.pace {
             dict["pace"] = pace.rawValue

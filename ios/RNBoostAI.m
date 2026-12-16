@@ -121,6 +121,17 @@ RCT_EXTERN_METHOD(poll:(RCTPromiseResolveBlock)resolve
 RCT_EXTERN_METHOD(pollStop:(RCTPromiseResolveBlock)resolve
                   reject:(RCTPromiseRejectBlock)reject)
 
+RCT_EXTERN_METHOD(startPolling)
+
+RCT_EXTERN_METHOD(stopPolling)
+
+RCT_EXTERN_METHOD(suspendPolling)
+
+RCT_EXTERN_METHOD(allowPolling)
+
+RCT_EXTERN_METHOD(isInHumanChat:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject)
+
 // Files
 RCT_EXTERN_METHOD(sendFiles:(NSArray *)files
                   message:(NSString *)message

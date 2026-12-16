@@ -158,6 +158,7 @@ class RNBoostAIModule: RCTEventEmitter {
                 // the conversation/VAN state belongs to the previous bot as well. Start clean.
                 if !backend.domain.isEmpty {
                     backend.stopPolling()
+                    RNBoostAIModule.setPollingSuspended(false)
                     backend.resetConversationState()
                     backend.config = nil
                     backend.vanId = nil
@@ -248,9 +249,10 @@ class RNBoostAIModule: RCTEventEmitter {
         DispatchQueue.main.async { ChatBackend.shared.isCertificatePinningEnabled = enabled }
     }
 
+    /// No-op on iOS (Android maps `name` to an `R.font` resource). iOS config fonts are PostScript
+    /// names of fonts the app bundles (`UIAppFonts`), resolved by `RNBoostAIConfigConverter`.
     @objc
     func registerFont(_ name: String, resourceId: NSNumber) {
-        // Not applicable on iOS — fonts are supplied through the chat config.
     }
 
     // MARK: - Backend properties
@@ -405,8 +407,10 @@ class RNBoostAIModule: RCTEventEmitter {
     @objc
     func resetConversation() {
         DispatchQueue.main.async {
-            // Match the SDK's own reset (also clears userToken, reference, lastResponse).
+            // Match the SDK's own reset (also clears userToken, reference, lastResponse). Android's
+            // reset also lifts a polling suspension.
             ChatBackend.shared.resetConversationState()
+            RNBoostAIModule.setPollingSuspended(false)
         }
     }
 
@@ -562,15 +566,199 @@ class RNBoostAIModule: RCTEventEmitter {
         }
     }
 
-    // MARK: - Files
+    // Polling controls. The iOS SDK only has startPolling/stopPolling; suspend/allow follow the
+    // Android SDK 1.3.2 semantics (`pollingSuspended`) and are implemented here.
+
+    /// Main queue only. Set by `suspendPolling`, cleared by `allowPolling`, `startPolling`, a
+    /// conversation reset, and a chat panel becoming visible (the Android chat UI lifts the
+    /// suspension on resume as well).
+    private static var pollingSuspended = false
+    private static var pollingGuardTokens: [ObservationToken] = []
+
+    /// Like Android: clears a suspension, then starts the timer.
+    @objc
+    func startPolling() {
+        DispatchQueue.main.async {
+            RNBoostAIModule.setPollingSuspended(false)
+            ChatBackend.shared.startPolling()
+        }
+    }
+
+    /// Stops the timer only. The next human-chat response from the server starts it again (SDK
+    /// behaviour on both platforms).
+    @objc
+    func stopPolling() {
+        DispatchQueue.main.async { ChatBackend.shared.stopPolling() }
+    }
+
+    /// Stops the timer and keeps it stopped until `allowPolling`/`startPolling`.
+    @objc
+    func suspendPolling() {
+        DispatchQueue.main.async {
+            RNBoostAIModule.setPollingSuspended(true)
+            ChatBackend.shared.stopPolling()
+        }
+    }
+
+    /// Lifts the suspension and, like the SDK chat panel when it becomes visible, restarts polling
+    /// right away if the conversation is in human chat.
+    @objc
+    func allowPolling() {
+        DispatchQueue.main.async {
+            RNBoostAIModule.setPollingSuspended(false)
+            if RNBoostAIModule.isInHumanChat(ChatBackend.shared) {
+                ChatBackend.shared.startPolling()
+            }
+        }
+    }
 
     @objc
-    func sendFiles(_ filesArray: [[String: Any]],
+    func isInHumanChat(_ resolve: @escaping RCTPromiseResolveBlock,
+                       reject: @escaping RCTPromiseRejectBlock) {
+        DispatchQueue.main.async { resolve(RNBoostAIModule.isInHumanChat(ChatBackend.shared)) }
+    }
+
+    static func isInHumanChat(_ backend: ChatBackend) -> Bool {
+        return isInHumanChat(chatStatus: backend.chatStatus, poll: backend.poll, lastResponse: backend.lastResponse)
+    }
+
+    /// Android SDK 1.3.2 `ChatBackend.isInHumanChat`: the merged (sticky) `poll` flag for the two
+    /// human statuses; for a status the SDK does not recognise only the last response's own `poll`
+    /// (the sticky flag may be residue from a finished human chat); never for the virtual agent.
+    /// The iOS SDK decodes an unknown status as `virtual_agent` and keeps the previous `chatStatus`,
+    /// so "unrecognised" is read from the last response's `isChatStatusRecognized`.
+    static func isInHumanChat(chatStatus: ChatStatus, poll: Bool, lastResponse: APIMessage?) -> Bool {
+        if let state = lastResponse?.conversation?.state, !state.isChatStatusRecognized {
+            return state.poll == true
+        }
+        switch chatStatus {
+        case .in_human_chat_queue, .assigned_to_human:
+            return poll
+        case .virtual_agent:
+            return false
+        }
+    }
+
+    /// The iOS SDK restarts the poll timer from inside its own response handling (`handleApiMessage`
+    /// calls `startPolling()` for every human-chat response with `poll: true`), which a wrapper
+    /// cannot intercept. While suspended, a message observer therefore stops the timer again after
+    /// each response: `handleApiMessage` runs before the observers are notified, and the SDK's
+    /// start/stop both hop to the main queue, so this stop always lands after the SDK's start.
+    /// The window is one main-queue hop, far shorter than the poll interval, so no POLL is sent.
+    ///
+    /// A chat panel opening (avatar, `openChatModal`) lifts the suspension: its `viewWillAppear`
+    /// restarts polling when in human chat, and the Android chat UI lifts a suspension on resume too.
+    private static func setPollingSuspended(_ suspended: Bool) {
+        pollingSuspended = suspended
+        if suspended, pollingGuardTokens.isEmpty {
+            let backend = ChatBackend.shared
+            pollingGuardTokens.append(backend.addMessageObserver(backend) { message, _ in
+                guard message != nil else { return }
+                DispatchQueue.main.async {
+                    if RNBoostAIModule.pollingSuspended { ChatBackend.shared.stopPolling() }
+                }
+            })
+            pollingGuardTokens.append(BoostUIEvents.shared.addEventObserver(backend) { event, _ in
+                if event == .chatPanelOpened { RNBoostAIModule.chatPanelBecameVisible() }
+            })
+        } else if !suspended {
+            pollingGuardTokens.forEach { $0.cancel() }
+            pollingGuardTokens.removeAll()
+        }
+    }
+
+    /// A chat panel became visible (also called by the embedded `BoostAIChatView`, which publishes no
+    /// `chatPanelOpened`).
+    static func chatPanelBecameVisible() {
+        DispatchQueue.main.async { setPollingSuspended(false) }
+    }
+
+    // MARK: - Files
+
+    /// Upload local files to the file-upload service, then post them as a FILES message.
+    ///
+    /// The upload mirrors SDK 1.3.5 `ChatBackend.uploadFilesToAPI`, which is internal (see
+    /// `RNBoostAIFileUpload`). Error codes match Android: `FILE_ERROR` (bad input, no endpoint, no
+    /// files, unreadable file), `FILE_UPLOAD_ERROR` (upload failed), `FILE_SEND_ERROR` (FILES post
+    /// failed). Like the SDK, a transport failure of the upload is also published as `onError`.
+    @objc
+    func sendFiles(_ filesArray: [Any],
                    message: String?,
                    resolve: @escaping RCTPromiseResolveBlock,
                    reject: @escaping RCTPromiseRejectBlock) {
-        // The SDK's `uploadFilesToAPI` is internal, so there is no public way to upload from here.
-        reject("NOT_IMPLEMENTED", "File upload not yet implemented for iOS", nil)
+        let promise = RNBoostAISettleOnce(resolve: resolve, reject: reject)
+        DispatchQueue.main.async {
+            let backend = ChatBackend.shared
+            let customSettings = RNBoostAIModule.sharedCustomConfig?.chatPanel?.settings
+            let serverSettings = backend.config?.chatPanel?.settings
+            // Same fallback order as Android: the headless bridge may not have the endpoint set
+            // yet (the SDK chat panel normally copies it from the config).
+            let endpoint = [backend.fileUploadServiceEndpointUrl,
+                            serverSettings?.fileUploadServiceEndpointUrl,
+                            customSettings?.fileUploadServiceEndpointUrl]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+            guard let endpoint = endpoint, let endpointURL = URL(string: endpoint) else {
+                promise.reject("FILE_ERROR", "No file upload endpoint configured (fileUploadServiceEndpointUrl)")
+                return
+            }
+            guard !filesArray.isEmpty else {
+                promise.reject("FILE_ERROR", "No files provided")
+                return
+            }
+            let inputs: [RNBoostAIFileUpload.Input]
+            do {
+                inputs = try filesArray.enumerated().map { try RNBoostAIFileUpload.input(from: $1, index: $0) }
+            } catch {
+                promise.reject("FILE_ERROR", RNBoostAIModule.message(for: error), error)
+                return
+            }
+            backend.fileUploadServiceEndpointUrl = endpoint
+            let fileExpirationSeconds = serverSettings?.fileExpirationSeconds ?? customSettings?.fileExpirationSeconds
+            let pinning = backend.isCertificatePinningEnabled
+
+            DispatchQueue.global(qos: .userInitiated).async {
+                let parts: [RNBoostAIFileUpload.Part]
+                do {
+                    parts = try inputs.map {
+                        RNBoostAIFileUpload.Part(fileName: $0.fileName, mimeType: $0.mimeType,
+                                                 data: try Data(contentsOf: $0.url))
+                    }
+                } catch {
+                    promise.reject("FILE_ERROR", "Cannot read file: \(RNBoostAIModule.message(for: error))", error)
+                    return
+                }
+                let request = RNBoostAIFileUpload.request(endpoint: endpointURL,
+                                                          fileExpirationSeconds: fileExpirationSeconds,
+                                                          parts: parts)
+                RNBoostAIFileUpload.upload(request, pinning: pinning) { [weak self] data, response, error in
+                    if let error = error {
+                        DispatchQueue.main.async {
+                            if let self = self, !self.observationTokens.isEmpty { self.emitError(error) }
+                        }
+                        promise.reject("FILE_UPLOAD_ERROR", RNBoostAIModule.message(for: error), error)
+                        return
+                    }
+                    guard let files = RNBoostAIFileUpload.uploadedFiles(from: data) else {
+                        let status = (response as? HTTPURLResponse)?.statusCode
+                        promise.reject("FILE_UPLOAD_ERROR", RNBoostAIFileUpload.noFilesMessage(statusCode: status))
+                        return
+                    }
+                    DispatchQueue.main.async {
+                        guard !promise.isSettled else { return }
+                        ChatBackend.shared.sendFiles(files: files, message: message) { apiMessage, error in
+                            if let error = error {
+                                promise.reject("FILE_SEND_ERROR", RNBoostAIModule.message(for: error), error)
+                            } else if let apiMessage = apiMessage {
+                                promise.resolve(RNBoostAIMessageConverter.messageToDictionary(apiMessage))
+                            } else {
+                                promise.reject("FILE_SEND_ERROR", "No response")
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // MARK: - Download
@@ -682,5 +870,40 @@ private struct RNBoostAIResumeCommand: ConversationProtocol {
         try container.encodeIfPresent(skill, forKey: .skill)
         try container.encode(skipWelcomeMessage, forKey: .skipWelcomeMessage)
         try container.encodeIfPresent(customPayload, forKey: .customPayload)
+    }
+}
+
+/// Settles an RN promise at most once, from any thread. Later calls are ignored.
+final class RNBoostAISettleOnce {
+    private let lock = NSLock()
+    private var resolveBlock: RCTPromiseResolveBlock?
+    private var rejectBlock: RCTPromiseRejectBlock?
+
+    init(resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+        resolveBlock = resolve
+        rejectBlock = reject
+    }
+
+    var isSettled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return resolveBlock == nil
+    }
+
+    func resolve(_ value: Any?) {
+        take()?.resolve(value)
+    }
+
+    func reject(_ code: String, _ message: String, _ error: Error? = nil) {
+        take()?.reject(code, message, error)
+    }
+
+    private func take() -> (resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock)? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let resolve = resolveBlock, let reject = rejectBlock else { return nil }
+        resolveBlock = nil
+        rejectBlock = nil
+        return (resolve, reject)
     }
 }

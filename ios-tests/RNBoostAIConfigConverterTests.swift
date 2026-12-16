@@ -413,16 +413,60 @@ final class RNBoostAIConfigConverterTests: XCTestCase {
         assertJSONEqual(afterSetCustomConfig, fromGetConfig)
     }
 
-    func testFontsAreIgnoredWithoutFailingTheConfig() throws {
-        // Documented limitation: TS `Styling.fonts` carries font names, but the SDK's `Fonts` is not
-        // Decodable (UIFont is set programmatically), so iOS ignores `fonts` on decode and read-back.
-        let fonts: [String: Any] = ["bodyFont": "Helvetica", "headlineFont": "Helvetica-Bold"]
+    // MARK: - Fonts (PostScript names)
+
+    func testFontsDecodeFromPostScriptNamesAtSDKDefaultSizes() throws {
         let config = try RNBoostAIConfigConverter.chatConfig(from: ["chatPanel": ["styling": [
-            "fonts": fonts, "primaryColor": "#010101",
+            "fonts": ["bodyFont": "HelveticaNeue-Bold", "headlineFont": "Georgia-Bold",
+                      "footnoteFont": "Courier", "menuItemFont": "HelveticaNeue-Italic"],
+            "primaryColor": "#010101",
+        ]]])
+        let fonts = try XCTUnwrap(config.chatPanel?.styling?.fonts)
+        typealias Defaults = ChatConfig.Defaults.Styling.Fonts
+        XCTAssertEqual(fonts.bodyFont?.fontName, "HelveticaNeue-Bold")
+        XCTAssertEqual(fonts.bodyFont?.pointSize, Defaults.bodyFont.pointSize)
+        XCTAssertEqual(fonts.headlineFont?.fontName, "Georgia-Bold")
+        XCTAssertEqual(fonts.headlineFont?.pointSize, Defaults.headlineFont.pointSize)
+        XCTAssertEqual(fonts.footnoteFont?.fontName, "Courier")
+        XCTAssertEqual(fonts.footnoteFont?.pointSize, Defaults.footnoteFont.pointSize)
+        XCTAssertEqual(fonts.menuItemFont?.fontName, "HelveticaNeue-Italic")
+        XCTAssertEqual(fonts.menuItemFont?.pointSize, Defaults.menuItemFont.pointSize)
+        XCTAssertNotEqual(Defaults.footnoteFont.pointSize, Defaults.menuItemFont.pointSize,
+                          "sizes come from the matching text style, not one shared size")
+        XCTAssertEqual(rgba(config.chatPanel?.styling?.primaryColor), [1, 1, 1, 255], "rest of styling still applies")
+    }
+
+    func testUnknownFontNameKeepsSDKDefaultWithoutFailingTheConfig() throws {
+        let config = try RNBoostAIConfigConverter.chatConfig(from: ["chatPanel": ["styling": [
+            "fonts": ["bodyFont": "NoSuchFont-Regular", "headlineFont": "HelveticaNeue-Bold",
+                      "footnoteFont": 12, "menuItemFont": NSNull()],
+        ]]])
+        let fonts = try XCTUnwrap(config.chatPanel?.styling?.fonts)
+        XCTAssertNil(fonts.bodyFont, "nil = the SDK falls back to ChatConfig.Defaults")
+        XCTAssertEqual(fonts.headlineFont?.fontName, "HelveticaNeue-Bold")
+        XCTAssertNil(fonts.footnoteFont)
+        XCTAssertNil(fonts.menuItemFont)
+    }
+
+    func testOnlyUnknownFontsLeaveFontsUnset() throws {
+        let config = try RNBoostAIConfigConverter.chatConfig(from: ["chatPanel": ["styling": [
+            "fonts": ["bodyFont": "NoSuchFont-Regular"], "hideAvatar": true,
         ]]])
         XCTAssertNil(config.chatPanel?.styling?.fonts)
-        XCTAssertEqual(rgba(config.chatPanel?.styling?.primaryColor), [1, 1, 1, 255])
+        XCTAssertEqual(config.chatPanel?.styling?.hideAvatar, true)
         XCTAssertNil(dig(RNBoostAIConfigConverter.configToDictionary(config), "chatPanel", "styling", "fonts"))
+    }
+
+    func testFontsReadBackAsPostScriptNamesAndRoundTrip() throws {
+        let fonts: [String: Any] = ["bodyFont": "HelveticaNeue-Bold", "menuItemFont": "Courier"]
+        let out = try roundTrip(["chatPanel": ["styling": ["fonts": fonts]]])
+        assertJSONEqual(dig(out, "chatPanel", "styling", "fonts"), fonts, path: "fonts")
+    }
+
+    func testServerConfigHasNoFonts() throws {
+        // The SDK never decodes fonts, so getConfig() on a server config emits no `fonts` key.
+        let server = try decodeServerConfig(##"{ "chatPanel": { "styling": { "primaryColor": "#552a55" } } }"##)
+        XCTAssertNil(dig(RNBoostAIConfigConverter.configToDictionary(server), "chatPanel", "styling", "fonts"))
     }
 
     func testButtonFocusColorsAreIgnoredWithoutFailing() throws {

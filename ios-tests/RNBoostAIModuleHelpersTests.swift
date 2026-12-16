@@ -6,6 +6,7 @@
 //    RNBoostAIMessageConverter.jsonSafe(_: Any) -> Any        (backend/UI event `detail`, customPayload)
 //    RNBoostAIModule.message(for: Error) -> String             (promise rejection / onError message)
 //    RNBoostAIModule.sendFeedback(_:value:resolve:reject:)     (rejection of unmapped values)
+//    RNBoostAIModule.isInHumanChat(chatStatus:poll:lastResponse:) (isInHumanChat / allowPolling)
 //    UI event names: emitted as `BoostUIEvents.Event.rawValue` (RNBoostAIModule.registerObservers), so
 //    the SDK raw values ARE the JS event names.
 //
@@ -142,6 +143,40 @@ final class RNBoostAIModuleHelpersTests: XCTestCase {
         XCTAssertTrue(out?["void"] is NSNull)
         XCTAssertTrue(out?["other"] is String)
         XCTAssertTrue(JSONSerialization.isValidJSONObject(out ?? [:]), "bridge payload must be JSON-serialisable")
+    }
+
+    // MARK: - isInHumanChat (Android SDK 1.3.2 definition)
+
+    private func lastResponse(status: String, poll: Bool?) throws -> APIMessage {
+        let pollField = poll.map { #", "poll": \#($0)"# } ?? ""
+        return try decodeAPIMessage(#"{ "conversation": { "state": { "chat_status": "\#(status)"\#(pollField) } } }"#)
+    }
+
+    func testIsInHumanChatForKnownStatusesUsesTheStickyPollFlag() throws {
+        let assigned = try lastResponse(status: "assigned_to_human", poll: nil)
+        XCTAssertTrue(RNBoostAIModule.isInHumanChat(chatStatus: .assigned_to_human, poll: true, lastResponse: assigned),
+                      "the server omits poll on some responses; the merged flag still counts")
+        XCTAssertTrue(RNBoostAIModule.isInHumanChat(chatStatus: .in_human_chat_queue, poll: true, lastResponse: nil))
+        XCTAssertFalse(RNBoostAIModule.isInHumanChat(chatStatus: .assigned_to_human, poll: false, lastResponse: assigned))
+        XCTAssertFalse(RNBoostAIModule.isInHumanChat(chatStatus: .in_human_chat_queue, poll: false, lastResponse: nil))
+    }
+
+    func testIsInHumanChatIsFalseForTheVirtualAgent() throws {
+        XCTAssertFalse(RNBoostAIModule.isInHumanChat(chatStatus: .virtual_agent, poll: true, lastResponse: nil))
+        let va = try lastResponse(status: "virtual_agent", poll: true)
+        XCTAssertFalse(RNBoostAIModule.isInHumanChat(chatStatus: .virtual_agent, poll: true, lastResponse: va))
+    }
+
+    func testIsInHumanChatForUnrecognisedStatusUsesOnlyTheLastResponsesPoll() throws {
+        // The iOS SDK keeps the previous chatStatus for an unknown one, so the backend may still say
+        // assigned_to_human with a stale sticky poll flag.
+        let unknownPolling = try lastResponse(status: "transferring_to_bot", poll: true)
+        XCTAssertFalse(unknownPolling.conversation!.state.isChatStatusRecognized)
+        XCTAssertTrue(RNBoostAIModule.isInHumanChat(chatStatus: .virtual_agent, poll: false, lastResponse: unknownPolling))
+        let unknownNotPolling = try lastResponse(status: "transferring_to_bot", poll: false)
+        XCTAssertFalse(RNBoostAIModule.isInHumanChat(chatStatus: .assigned_to_human, poll: true, lastResponse: unknownNotPolling))
+        let unknownNoPoll = try lastResponse(status: "transferring_to_bot", poll: nil)
+        XCTAssertFalse(RNBoostAIModule.isInHumanChat(chatStatus: .assigned_to_human, poll: true, lastResponse: unknownNoPoll))
     }
 
     // Not unit-testable yet: `emitError` builds `["error", "code"]` inline (TS `ErrorEvent.body` is

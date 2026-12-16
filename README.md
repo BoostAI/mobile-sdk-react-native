@@ -197,8 +197,17 @@ Available events: `chatPanelOpened`, `chatPanelClosed`, `messageSent`, `conversa
 
 ## Platform differences
 
-- `sendFiles` is Android-only: the iOS SDK does not expose its file upload (rejects with `NOT_IMPLEMENTED`).
-- `isDialog` (ChatView) and `registerFont` are Android-only; on iOS fonts come from the chat config.
+- `sendFiles` accepts `file://` URIs on both platforms (iOS also absolute paths), and `content://` URIs on
+  Android only.
+- Fonts: on Android, `chatPanel.styling.fonts` values are names registered with `registerFont`. On iOS they
+  are the PostScript names of fonts bundled with the app (`UIAppFonts`), used at the SDK's default size
+  for each text style, and `registerFont` is a no-op. Register the Android font under its iOS PostScript
+  name to share one config. An unknown iOS font name keeps the default font and logs a warning.
+- `isDialog` (ChatView) is Android-only.
+- `suspendPolling`: the Android SDK ignores responses that arrive while polling is suspended. The iOS SDK
+  restarts the poll timer itself on every human-chat response, so the wrapper stops it again right away.
+  No POLL is sent, but the timer is briefly created. Opening a chat panel lifts the suspension on both
+  platforms.
 - `clientTyping().length` follows the native SDK: grapheme count on iOS, UTF-16 code units on Android.
 
 ## License

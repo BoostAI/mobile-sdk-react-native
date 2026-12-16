@@ -6,9 +6,10 @@ Unit tests for the Swift converters and module helpers in `ios/`, built as the p
 | File | Covers |
 |---|---|
 | `TestSupport.swift` | Deep compare that tells Bool, Int and Double apart (`assertJSONEqual`, `numberKind`), key walking, SDK fixture decoding, `expectKnownFailure` (a strict `XCTExpectFailure`) |
-| `RNBoostAIConfigConverterTests.swift` | camelCase and dotted message keys, `chatServiceUnavailable`/`retry`, the customer regression (`header.filters.filterValues` + `settings.startLanguage`), colours (CSS `#RRGGBB`/`#RRGGBBAA`, invalid colours dropped), lossless round-trip per section and for a full config, `getConfig` output fed back into `setCustomConfig`, fonts/focus colours ignored, number kinds, error paths |
+| `RNBoostAIConfigConverterTests.swift` | camelCase and dotted message keys, `chatServiceUnavailable`/`retry`, the customer regression (`header.filters.filterValues` + `settings.startLanguage`), colours (CSS `#RRGGBB`/`#RRGGBBAA`, invalid colours dropped), lossless round-trip per section and for a full config, `getConfig` output fed back into `setCustomConfig`, fonts (PostScript names → `UIFont` at the SDK default size per text style, unknown names → default, read-back), focus colours ignored, number kinds, error paths |
 | `RNBoostAIMessageConverterTests.swift` | `APIMessage` to dict: camelCase keys, `chatStatus` incl. `'unknown'`, element/link/function mapping, `payload.style`/`fullScreen`, null rule (absent key, never NSNull), number fidelity, `dateCreated` |
-| `RNBoostAIModuleHelpersTests.swift` | UI event names (SDK raw values = TS union), event names exposed to JS, `message(for:)`, `sendFeedback` rejection of unmapped values, `jsonSafe` |
+| `RNBoostAIModuleHelpersTests.swift` | UI event names (SDK raw values = TS union), event names exposed to JS, `message(for:)`, `sendFeedback` rejection of unmapped values, `jsonSafe`, `isInHumanChat` mapping |
+| `RNBoostAIFileUploadTests.swift` | `sendFiles`: URI/name/MIME derivation, JS entry parsing (incl. Android aliases), multipart body and request built like SDK 1.3.5 `uploadFilesToAPI` (field `files`, filename escaping, `expiry`, headers), upload response decoding, settle-once promise, `FILE_ERROR` paths (no endpoint, no files, bad entry, missing file) |
 
 Known bugs are pinned with `expectKnownFailure` and a `// KNOWN BUG:` comment. The wrapper is strict:
 once the bug is fixed the test fails with "expected failure not recorded"; then delete the wrapper.

@@ -133,6 +133,9 @@ class RNChatViewContainer: UIView {
 
         chatVC.didMove(toParent: parentVC)
         chatViewController = chatVC
+        // The embedded panel publishes no chatPanelOpened; it is visible now, so lift a polling
+        // suspension like the other chat panels do.
+        RNBoostAIModule.chatPanelBecameVisible()
     }
 
     override func removeFromSuperview() {

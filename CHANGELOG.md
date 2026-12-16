@@ -57,7 +57,13 @@ Brings iOS and Android to feature parity with each other and with the native Boo
 - `start(options)` / `resume(options)` (`StartOptions`, `ResumeOptions`).
 - Headless `start()`/`resume()` use the custom config's `startLanguage` and filter values, like the
   native chat panels.
-- `sendFiles` on Android (iOS: not possible, the SDK's upload is internal).
+- `sendFiles(files, message)` on both platforms (`FileToSend`: `{ uri, name?, type? }`). iOS uploads in the
+  wrapper (the SDK's upload function is internal): same multipart request, `expiry` and certificate
+  pinning as SDK 1.3.5. Error codes on both: `FILE_ERROR`, `FILE_UPLOAD_ERROR`, `FILE_SEND_ERROR`.
+- Human-chat polling controls: `startPolling`, `stopPolling`, `suspendPolling`, `allowPolling`,
+  `isInHumanChat()`. iOS implements suspend/allow in the wrapper (Android SDK 1.3.2 semantics).
+- iOS fonts: `chatPanel.styling.fonts.*` take font PostScript names (fonts bundled with the app), used
+  at the SDK's default size for each text style; unknown names keep the default and log a warning.
 - `BoostAIAvatarView` (exported).
 - `sendFeedback` accepts `'positive' | 'negative' | 'remove_positive' | 'remove_negative'`.
 - Errors carry stable `code`s; `onError` includes `body` (raw server response) on Android when available.
