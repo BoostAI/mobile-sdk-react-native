@@ -93,6 +93,8 @@ export interface Styling {
   secureChatBannerBackgroundColor?: string;
   /** Secure chat banner text color */
   secureChatBannerTextColor?: string;
+  /** Secure chat banner shadow color. iOS only. */
+  secureChatBannerShadowColor?: string;
 
   // Nested styling objects
   chatBubbles?: ChatBubbles;
@@ -120,9 +122,9 @@ export interface ChatBubbles {
 export interface Buttons {
   /** Button background color (hex) */
   backgroundColor?: string;
-  /** Button focus background color (hex) */
+  /** Button focus background color (hex). Android only (the iOS SDK has no focus colours). */
   focusBackgroundColor?: string;
-  /** Button focus text color (hex) */
+  /** Button focus text color (hex). Android only. */
   focusTextColor?: string;
   /** Button text color (hex) */
   textColor?: string;

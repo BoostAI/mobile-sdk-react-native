@@ -113,6 +113,8 @@ describe('argument forwarding', () => {
     ['sendConversationFeedback', [1], [1, null]],
     ['sendConversationFeedback', [0, 'meh'], [0, 'meh']],
     ['sendConversationFeedback', [1, ''], [1, null]],
+    ['sendConversationFeedback', [5], [1, null]],
+    ['sendConversationFeedback', [-1, 'bad'], [0, 'bad']],
     // Human chat
     ['poll', [], []],
     ['pollStop', [], []],

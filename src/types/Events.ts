@@ -49,7 +49,7 @@ export interface ConfigReceivedEvent {
 export interface BackendEvent {
   /** Event type */
   type: string;
-  /** Event detail/payload */
+  /** Event detail/payload (`null` or absent when the backend sent none) */
   detail?: any;
 }
 
@@ -61,7 +61,7 @@ export interface ErrorEvent {
   error: string;
   /** Error code (optional) */
   code?: string;
-  /** Raw server response body, when the native SDK failed to parse it (optional) */
+  /** Raw server response body, when the native SDK failed to parse it. Android only. */
   body?: string;
 }
 

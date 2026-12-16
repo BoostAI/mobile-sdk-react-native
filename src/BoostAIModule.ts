@@ -395,13 +395,14 @@ class BoostAIModuleClass {
   }
 
   /**
-   * Send conversation feedback
-   * @param rating - Rating (1-5)
+   * Send conversation feedback. The rating is thumbs up/down: any value > 0 is sent as positive (1),
+   * anything else as negative (0) — both native SDKs only support these two values.
+   * @param rating - 1 (positive) or 0 (negative)
    * @param text - Feedback text (optional)
    * @returns Promise resolving to API message
    */
   sendConversationFeedback(rating: number, text?: string): Promise<APIMessage> {
-    return BoostAIModuleNative.sendConversationFeedback(rating, text || null);
+    return BoostAIModuleNative.sendConversationFeedback(rating > 0 ? 1 : 0, text || null);
   }
 
   // ==================== Human Chat ====================
@@ -436,8 +437,11 @@ class BoostAIModuleClass {
   }
 
   /**
-   * Pause polling temporarily (e.g. while the app is in the background) without forgetting that the
-   * conversation is in human chat. Resume with `allowPolling()`.
+   * Pause polling without forgetting that the conversation is in human chat, e.g. while your own
+   * (headless) chat UI is hidden. Resume with `allowPolling()`. The native chat panels suspend and
+   * resume polling themselves; don't drive this from `AppState` while a native panel is open (on
+   * Android the chat screen is a separate activity, so `AppState` can report `background` while the
+   * chat is visible).
    */
   suspendPolling(): void {
     BoostAIModuleNative.suspendPolling();

@@ -169,6 +169,9 @@ export interface SmartReplyImportantWords {
   processed: string[];
 }
 
+/**
+ * @deprecated Not emitted by the SDK wrapper (files sent with `sendFiles` use `FileToSend`). Will be removed.
+ */
 export interface File {
   /** File name */
   filename: string;

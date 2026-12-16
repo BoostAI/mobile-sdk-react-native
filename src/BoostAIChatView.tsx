@@ -56,7 +56,6 @@ export interface BoostAIChatViewRef {
  *
  * <BoostAIChatView
  *   ref={chatRef}
- *   customConfig={config}
  *   isDialog={false}
  *   style={styles.chat}
  * />
