@@ -6,16 +6,21 @@ React Native 0.89 support. The library and the example app were moved from React
 
 ### Breaking / upgrade notes
 
-- **React Native ≥ 0.83** (was ≥ 0.76, which never worked). React Native's codegen before 0.83 generates
-  the TurboModule's `delete()` method as a C++ method named `delete`, a reserved word, so iOS and Android
-  builds fail on 0.80–0.82 (checked with 0.80.3; the generator is the same up to 0.82.1). Verified: 0.89.1
-  (all test layers) and 0.83.10 (install, type-check, iOS and Android Debug build).
+- **React Native ≥ 0.80** (was ≥ 0.76, which never worked). Verified: 0.89.1 (all test layers), and
+  0.80.3, 0.81.6 and 0.82.1 with the packed package in new template apps (install, type-check, iOS
+  simulator and Android Debug builds, `BoostAI.initialize()` resolving on an iOS simulator and a Pixel 6).
+  0.79 is not supported: its codegen cannot read `CodegenTypes.*` types, and the Android CMake setup
+  uses `target_compile_reactnative_options` (added in RN 0.80).
+- The native TurboModule method `delete` is now `deleteConversation`: React Native's codegen before 0.83
+  emits each spec method as a C++ method of the same name, and `delete` is a C++ keyword, so 0.80–0.82
+  builds failed. JS callers are unaffected: `BoostAI.delete()` still works and is now an alias of the new
+  `BoostAI.deleteConversation()`. Only code that calls the TurboModule directly must use the new name.
 - The codegen specs import `codegenNativeComponent` and `CodegenTypes` from `react-native` instead of deep
   `react-native/Libraries/...` paths, which RN 0.89's TypeScript types no longer resolve. The generated
   codegen schema is unchanged.
 - **Android:** React Native 0.89 apps need no Kotlin change: the template's Kotlin 2.3.21 meets the
-  SDK's **Kotlin ≥ 2.3.0** requirement. Apps on RN 0.83–0.88 still have to set `kotlinVersion` and a
-  versioned `kotlin-gradle-plugin` (README → "Android requirements"). The library's fallbacks when the
+  SDK's **Kotlin ≥ 2.3.0** requirement. Apps on RN 0.80–0.88 still have to set `kotlinVersion` and a
+  versioned `kotlin-gradle-plugin`, and RN 0.80 apps compileSdk 36 (README → "Android requirements"). The library's fallbacks when the
   app sets nothing are now compileSdk/targetSdk 37 and Kotlin 2.3.21 (RN 0.89's defaults); its standalone
   build uses AGP 9.2.1. The library no longer calls `getDefaultProguardFile('proguard-android.txt')`,
   which AGP 9 rejects.
@@ -47,7 +52,8 @@ Brings iOS and Android to feature parity with each other and with the native Boo
 
 - **Android: Kotlin ≥ 2.3.0 required.** The bundled Android SDK 1.3.2 is compiled with Kotlin 2.4.
   Set `kotlinVersion = "2.3.0"` (or newer) **and** a versioned `kotlin-gradle-plugin` classpath in
-  `android/build.gradle`, and use compileSdk ≥ 35. See README → "Android requirements".
+  `android/build.gradle`, and use compileSdk ≥ 36 (the SDK's AAR metadata requires it). See README →
+  "Android requirements".
 - **iOS: deployment target ≥ 15.1**, Boost.ai iOS SDK `~> 1.3`. CocoaPods Trunk is read-only (last
   `BoostAI` there: 1.3.4); pin newer SDK releases to the git tag in your Podfile (README → "iOS requirements").
 - **React Native ≥ 0.76 with the New Architecture** (peer dependency updated).
