@@ -484,6 +484,35 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
         }
     }
 
+    override fun startPolling() {
+        runOnMainThread { ChatBackend.startPolling() }
+    }
+
+    override fun stopPolling() {
+        runOnMainThread { ChatBackend.stopPolling() }
+    }
+
+    /** Pauses the poll loop without leaving human chat; [allowPolling] resumes it. */
+    override fun suspendPolling() {
+        runOnMainThread { ChatBackend.suspendPolling() }
+    }
+
+    /**
+     * Lifts [suspendPolling] and, like the SDK chat panel's onResume, restarts the poll loop right
+     * away when the conversation is in human chat (the SDK's allowPolling alone waits for the next
+     * server response). Same behaviour as the iOS wrapper.
+     */
+    override fun allowPolling() {
+        runOnMainThread {
+            ChatBackend.allowPolling()
+            if (ChatBackend.isInHumanChat) ChatBackend.startPolling()
+        }
+    }
+
+    override fun isInHumanChat(promise: Promise) {
+        runOnMainThread { promise.resolve(ChatBackend.isInHumanChat) }
+    }
+
     // ==================== File Upload ====================
 
     /**

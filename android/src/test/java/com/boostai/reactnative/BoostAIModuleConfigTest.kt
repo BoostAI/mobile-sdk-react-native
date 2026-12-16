@@ -17,6 +17,8 @@ import com.boostai.reactnative.testutil.stubArgumentsWithJavaOnly
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import io.mockk.every
+import io.mockk.just
+import io.mockk.runs
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkAll
@@ -214,4 +216,47 @@ class BoostAIModuleConfigTest {
     /** An SDK config set directly on ChatBackend (bypassing setCustomConfig's own filter logic). */
     private fun configWithFilterValues(values: List<String>) =
         ChatConfig(chatPanel = ChatPanel(header = Header(filters = Filters(filterValues = values))))
+
+    // ---------- human-chat polling controls ----------
+
+    @Test
+    fun pollingControls_delegateToChatBackend() {
+        every { ChatBackend.startPolling() } just runs
+        every { ChatBackend.stopPolling() } just runs
+        every { ChatBackend.suspendPolling() } just runs
+        module.startPolling()
+        module.stopPolling()
+        module.suspendPolling()
+        verify(exactly = 1) { ChatBackend.startPolling() }
+        verify(exactly = 1) { ChatBackend.stopPolling() }
+        verify(exactly = 1) { ChatBackend.suspendPolling() }
+    }
+
+    @Test
+    fun allowPolling_inHumanChat_liftsSuspensionAndRestartsPolling() {
+        every { ChatBackend.isInHumanChat } returns true
+        every { ChatBackend.allowPolling() } just runs
+        every { ChatBackend.startPolling() } just runs
+        module.allowPolling()
+        verify(exactly = 1) { ChatBackend.allowPolling() }
+        verify(exactly = 1) { ChatBackend.startPolling() }
+    }
+
+    @Test
+    fun allowPolling_withVirtualAgent_onlyLiftsSuspension() {
+        every { ChatBackend.isInHumanChat } returns false
+        every { ChatBackend.allowPolling() } just runs
+        every { ChatBackend.startPolling() } just runs
+        module.allowPolling()
+        verify(exactly = 1) { ChatBackend.allowPolling() }
+        verify(exactly = 0) { ChatBackend.startPolling() }
+    }
+
+    @Test
+    fun isInHumanChat_resolvesBackendState() {
+        every { ChatBackend.isInHumanChat } returns true
+        val p = promise()
+        module.isInHumanChat(p)
+        verify { p.resolve(true) }
+    }
 }
