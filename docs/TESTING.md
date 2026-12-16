@@ -238,7 +238,7 @@ Legend: **J** = JS unit, **N** = native unit (A = Android, I = iOS), **D** = on-
 | `start(options\|null)` | ✔ | | 05, 06, 07 | | `null` = defaults; `skipWelcomeMessage:true` → 0 elements; `filterValues` applied before START; `language` falls back to custom config `startLanguage` |
 | `stop()` | ✔ | | 27 | | Resolves |
 | `resume(options\|null)` | ✔ | | 24, 25, 26 | | Returns history (`responses[]`); `{conversationId}` resumes that conversation; `skipWelcomeMessage` honoured |
-| `delete()` | ✔ | | 28 | | Resolves |
+| `deleteConversation()` / `delete()` | ✔ | | 28 | | Resolves. `delete()` is a JS alias; both call the native `deleteConversation` (not `delete`: a C++ keyword in pre-0.83 codegen output). The suite calls `delete()` |
 | `resetConversation()` | ✔ | | 23 | | Clears conversation id, user token, reference, last response (`resetConversationState`). Also leaves human chat (Android SDK 1.3.2 does it itself; the iOS wrapper adds it): polling stopped, suspension lifted, `virtual_agent`, `poll`/`pollValue`/`isBlocked` cleared. iOS verified in the human-chat queue: `isInHumanChat()` → false, no POLL afterwards; XCTest |
 | `sendMessage(text)` | ✔ | A | 09 | | Bot response with elements. A text longer than `maxInputChars` is not sent: rejects `SEND_ERROR` "Too many characters in message" plus one `onError` `BACKEND_ERROR` (iOS SDK behaviour; Android wrapper does the same check, counting UTF-16 units like the Android SDK's composer). Verified on Pixel 6 |
 | `actionButton(id)` | ✔ | | 10 | | Resolves next response |

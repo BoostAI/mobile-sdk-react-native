@@ -480,8 +480,8 @@ class RNBoostAIModule: RCTEventEmitter {
     }
 
     @objc
-    func delete(_ resolve: @escaping RCTPromiseResolveBlock,
-                reject: @escaping RCTPromiseRejectBlock) {
+    func deleteConversation(_ resolve: @escaping RCTPromiseResolveBlock,
+                            reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
             ChatBackend.shared.delete(message: nil, completion: self.messageCompletion("DELETE_ERROR", resolve, reject))
         }

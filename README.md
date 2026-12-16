@@ -177,6 +177,7 @@ BoostAI.setCustomConfig(config: ChatConfig)
 BoostAI.setLanguageCode(code: string)
 BoostAI.sendMessage(text: string)
 BoostAI.start() / stop() / resume()
+BoostAI.deleteConversation()   // BoostAI.delete() is an alias
 BoostAI.getMessages()
 ```
 

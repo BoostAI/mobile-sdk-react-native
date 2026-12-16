@@ -99,7 +99,7 @@ describe('argument forwarding', () => {
     ['stop', [], []],
     ['resume', [], [null]],
     ['resume', [{ conversationId: 'conv-9' }], [{ conversationId: 'conv-9' }]],
-    ['delete', [], []],
+    ['deleteConversation', [], []],
     ['resetConversation', [], []],
     // Messaging
     ['sendMessage', ['Hello'], ['Hello']],
@@ -143,6 +143,14 @@ describe('argument forwarding', () => {
     call(method, args);
     expect(native(method)).toHaveBeenCalledTimes(1);
     expect(native(method)).toHaveBeenCalledWith(...expected);
+  });
+
+  it('delete() is an alias: it calls the native deleteConversation', async () => {
+    // The native method is not named `delete`: RN codegen before 0.83 emits a C++ method of that name.
+    expect(native('delete')).toBeUndefined();
+    await expect(BoostAI.delete()).resolves.toBe(fixtureMessage);
+    expect(nativeBoostAI.deleteConversation).toHaveBeenCalledTimes(1);
+    expect(nativeBoostAI.deleteConversation).toHaveBeenCalledWith();
   });
 
   it('passes objects through by reference (no JS-side transformation of config)', () => {

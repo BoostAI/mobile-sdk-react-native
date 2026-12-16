@@ -358,11 +358,19 @@ class BoostAIModuleClass {
   }
 
   /**
-   * Delete conversation data
+   * Delete conversation data (see {@link setAllowDeleteConversation}).
+   * @returns Promise resolving to API message
+   */
+  deleteConversation(): Promise<APIMessage> {
+    return BoostAIModuleNative.deleteConversation();
+  }
+
+  /**
+   * Alias of {@link deleteConversation}, kept for compatibility; same behaviour.
    * @returns Promise resolving to API message
    */
   delete(): Promise<APIMessage> {
-    return BoostAIModuleNative.delete();
+    return BoostAIModuleNative.deleteConversation();
   }
 
   /**

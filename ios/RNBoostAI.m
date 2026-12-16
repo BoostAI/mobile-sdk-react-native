@@ -73,8 +73,8 @@ RCT_EXTERN_METHOD(resume:(NSDictionary *)options
                   resolve:(RCTPromiseResolveBlock)resolve
                   reject:(RCTPromiseRejectBlock)reject)
 
-RCT_EXTERN_METHOD(delete:(RCTPromiseResolveBlock)resolve
-                  reject:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(deleteConversation:(RCTPromiseResolveBlock)resolve
+                              reject:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(resetConversation)
 

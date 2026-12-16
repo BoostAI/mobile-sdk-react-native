@@ -45,7 +45,9 @@ export interface Spec extends TurboModule {
   start(options: CodegenTypes.UnsafeObject | null): Promise<CodegenTypes.UnsafeObject>;
   stop(): Promise<CodegenTypes.UnsafeObject>;
   resume(options: CodegenTypes.UnsafeObject | null): Promise<CodegenTypes.UnsafeObject>;
-  delete(): Promise<CodegenTypes.UnsafeObject>;
+  // Not `delete`: React Native codegen before 0.83 emits spec methods as C++ methods of the same name,
+  // and `delete` is a C++ keyword. The public JS API keeps `BoostAI.delete()` as an alias.
+  deleteConversation(): Promise<CodegenTypes.UnsafeObject>;
   resetConversation(): void;
 
   // ==================== Messaging ====================
