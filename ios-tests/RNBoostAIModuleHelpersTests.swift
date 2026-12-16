@@ -7,6 +7,8 @@
 //    RNBoostAIModule.message(for: Error) -> String             (promise rejection / onError message)
 //    RNBoostAIModule.sendFeedback(_:value:resolve:reject:)     (rejection of unmapped values)
 //    RNBoostAIModule.isInHumanChat(chatStatus:poll:lastResponse:) (isInHumanChat / allowPolling)
+//    RNBoostAIModule.resetConversationState()                  (resetConversation, domain switch)
+//    RNBoostAIModule init                                      (JS reload clears explicit filter values)
 //    UI event names: emitted as `BoostUIEvents.Event.rawValue` (RNBoostAIModule.registerObservers), so
 //    the SDK raw values ARE the JS event names.
 //
@@ -181,4 +183,61 @@ final class RNBoostAIModuleHelpersTests: XCTestCase {
 
     // Not unit-testable yet: `emitError` builds `["error", "code"]` inline (TS `ErrorEvent.body` is
     // never set on iOS). Extract a pure `errorEventBody(_:) -> [String: Any]` to test it here.
+
+    // MARK: - Conversation reset
+
+    /// Android SDK 1.3.2 `resetConversationState()`: the conversation AND the human-chat/poll state.
+    func testResetConversationStateLeavesHumanChat() throws {
+        let backend = ChatBackend.shared
+        let saved = (backend.chatStatus, backend.poll, backend.pollValue, backend.isBlocked)
+        defer { (backend.chatStatus, backend.poll, backend.pollValue, backend.isBlocked) = saved }
+
+        backend.messages = [try decodeAPIMessage(#"{ "conversation": { "id": "c", "state": { "chat_status": "assigned_to_human", "poll": true } } }"#)]
+        backend.conversationId = "c"
+        backend.userToken = "token"
+        backend.chatStatus = .assigned_to_human
+        backend.poll = true
+        backend.pollValue = "42"
+        backend.isBlocked = true
+        XCTAssertTrue(RNBoostAIModule.isInHumanChat(backend))
+
+        RNBoostAIModule.resetConversationState()
+
+        XCTAssertFalse(RNBoostAIModule.isInHumanChat(backend))
+        XCTAssertEqual(backend.chatStatus, .virtual_agent)
+        XCTAssertFalse(backend.poll)
+        XCTAssertNil(backend.pollValue)
+        XCTAssertFalse(backend.isBlocked)
+        XCTAssertTrue(backend.messages.isEmpty)
+        XCTAssertNil(backend.conversationId)
+        XCTAssertNil(backend.userToken)
+        XCTAssertNil(backend.lastResponse)
+    }
+
+    // MARK: - JS reload
+
+    private func drainMainQueue() {
+        let drained = expectation(description: "main queue drained")
+        DispatchQueue.main.async { drained.fulfill() }
+        wait(for: [drained], timeout: 2)
+    }
+
+    /// The explicit-filter flag is JS state (Android keeps it per module instance): a new module, as
+    /// created by a JS reload, must not inherit it, or config filter values would stay ignored.
+    func testNewModuleClearsExplicitFilterValues() {
+        let backend = ChatBackend.shared
+        let savedFilterValues = backend.filterValues
+        defer { backend.filterValues = savedFilterValues }
+
+        let module = RNBoostAIModule()
+        drainMainQueue()
+        module.setFilterValues(["explicit"])
+        drainMainQueue()
+        XCTAssertEqual(RNBoostAIModule.explicitFilterValues, ["explicit"])
+
+        _ = RNBoostAIModule()
+        drainMainQueue()
+        XCTAssertNil(RNBoostAIModule.explicitFilterValues)
+        XCTAssertEqual(backend.filterValues, ["explicit"], "the backend keeps the values until the next config change")
+    }
 }

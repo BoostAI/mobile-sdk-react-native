@@ -57,8 +57,17 @@ class RNBoostAIModule: RCTEventEmitter {
     static var sharedCustomConfig: ChatConfig?
 
     /// Filter values set explicitly from JS (`setFilterValues` / `start({filterValues})`). They take
-    /// precedence over `chatPanel.header.filters.filterValues` from the custom config.
-    private static var explicitFilterValues: [String]?
+    /// precedence over `chatPanel.header.filters.filterValues` from the custom config. JS state: a
+    /// new module (JS reload) starts without it, like Android's per-module flag. Main queue only.
+    private(set) static var explicitFilterValues: [String]?
+
+    override init() {
+        super.init()
+        // Queued before anything the new runtime calls, so it cannot undo a setFilterValues from it.
+        DispatchQueue.main.async {
+            RNBoostAIModule.explicitFilterValues = nil
+        }
+    }
 
     /// Only touched on the main queue.
     private var observationTokens: [ObservationToken] = []
@@ -185,14 +194,9 @@ class RNBoostAIModule: RCTEventEmitter {
                 // `onReady` returns any cached config without checking which domain it came from, and
                 // the conversation/VAN state belongs to the previous bot as well. Start clean.
                 if !backend.domain.isEmpty {
-                    backend.stopPolling()
-                    RNBoostAIModule.setPollingSuspended(false)
-                    backend.resetConversationState()
+                    RNBoostAIModule.resetConversationState()
                     backend.config = nil
                     backend.vanId = nil
-                    backend.chatStatus = .virtual_agent
-                    backend.poll = false
-                    backend.isBlocked = false
                 }
                 backend.domain = domain
             }
@@ -455,13 +459,24 @@ class RNBoostAIModule: RCTEventEmitter {
         }
     }
 
+    /// Full conversation reset, matching Android SDK 1.3.2 `resetConversationState()`: the iOS SDK's
+    /// version only clears messages, ids, userToken and lastResponse, so a reset during human chat
+    /// would keep polling (POLLs without a conversation id) and keep reporting human-chat state.
+    static func resetConversationState() {
+        let backend = ChatBackend.shared
+        backend.stopPolling()
+        setPollingSuspended(false)
+        backend.resetConversationState()
+        backend.chatStatus = .virtual_agent
+        backend.poll = false
+        backend.pollValue = nil
+        backend.isBlocked = false
+    }
+
     @objc
     func resetConversation() {
         DispatchQueue.main.async {
-            // Match the SDK's own reset (also clears userToken, reference, lastResponse). Android's
-            // reset also lifts a polling suspension.
-            ChatBackend.shared.resetConversationState()
-            RNBoostAIModule.setPollingSuspended(false)
+            RNBoostAIModule.resetConversationState()
         }
     }
 

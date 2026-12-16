@@ -65,7 +65,7 @@ class RNBoostAIConfigConverter {
             normalized["messages"] = fixedMessages
         }
         if let chatPanel = normalized["chatPanel"] as? [String: Any] {
-            normalized["chatPanel"] = dropInvalidColors(chatPanel, path: "chatPanel")
+            normalized["chatPanel"] = normalizeEnums(dropInvalidColors(chatPanel, path: "chatPanel"))
         }
 
         let data = try JSONSerialization.data(withJSONObject: normalized)
@@ -153,17 +153,26 @@ class RNBoostAIConfigConverter {
         return dict
     }
 
-    private static let colorPattern = try! NSRegularExpression(pattern: "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
+    private static let colorPattern = try! NSRegularExpression(pattern: "^#([0-9A-Fa-f]{3,4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
 
-    private static func isValidColor(_ value: Any) -> Bool {
-        guard let string = value as? String else { return false }
-        return colorPattern.firstMatch(in: string, range: NSRange(string.startIndex..., in: string)) != nil
+    /// A CSS hex colour the SDK can read: `#RRGGBB` / `#RRGGBBAA`, with the `#RGB` / `#RGBA`
+    /// shorthands expanded (`#F00` → `#FF0000`), like the Android wrapper's `ColorConverter`. Nil for
+    /// anything else.
+    static func normalizedColor(_ value: Any) -> String? {
+        guard let string = value as? String,
+              colorPattern.firstMatch(in: string, range: NSRange(string.startIndex..., in: string)) != nil else {
+            return nil
+        }
+        let digits = string.dropFirst()
+        guard digits.count <= 4 else { return string }
+        return "#" + digits.map { "\($0)\($0)" }.joined()
     }
 
     /// Free-form subtrees that carry customer data rather than SDK styling; never filtered.
     private static let opaqueKeys: Set<String> = ["customPayload"]
 
-    /// Recursively remove `*Color` entries that the SDK's parser can't read (`#RRGGBB` / `#RRGGBBAA`).
+    /// Recursively expand shorthand `*Color` entries and remove the ones the SDK's parser can't read
+    /// (it only takes `#RRGGBB` / `#RRGGBBAA`).
     private static func dropInvalidColors(_ dict: [String: Any], path: String) -> [String: Any] {
         var result: [String: Any] = [:]
         for (key, value) in dict {
@@ -171,12 +180,58 @@ class RNBoostAIConfigConverter {
                 result[key] = value
             } else if let nested = value as? [String: Any] {
                 result[key] = dropInvalidColors(nested, path: "\(path).\(key)")
-            } else if key.hasSuffix("Color") && !(value is NSNull) && !isValidColor(value) {
-                NSLog("[BoostAI] Ignoring invalid colour %@ = %@ (expected #RRGGBB or #RRGGBBAA)",
-                      "\(path).\(key)", String(describing: value))
+            } else if key.hasSuffix("Color") && !(value is NSNull) {
+                if let color = normalizedColor(value) {
+                    result[key] = color
+                } else {
+                    NSLog("[BoostAI] Ignoring invalid colour %@ = %@ (expected #RRGGBB or #RRGGBBAA)",
+                          "\(path).\(key)", String(describing: value))
+                }
             } else {
                 result[key] = value
             }
+        }
+        return result
+    }
+
+    // MARK: - Enums
+
+    /// The config's enum fields (paths below `chatPanel`) and the SDK's raw values. The SDK's
+    /// decoders are case-sensitive and turn an unknown value into a fixed fallback (`normal`,
+    /// `rounded`, `button`), which would override the server config. Android matches
+    /// case-insensitively and treats an unknown value as unset (SDK default / server config), so
+    /// values are lower-cased here and unknown ones are removed.
+    static let enumFields: [(path: [String], allowed: Set<String>)] = [
+        (["styling", "pace"], ["glacial", "slower", "slow", "normal", "fast", "faster", "supersonic"]),
+        (["styling", "avatarShape"], ["rounded", "squared"]),
+        (["styling", "buttons", "variant"], ["button", "bullet"]),
+    ]
+
+    /// `chatPanel` with its enum values lower-cased; unknown or non-string values are removed with a
+    /// warning.
+    static func normalizeEnums(_ chatPanel: [String: Any]) -> [String: Any] {
+        var result = chatPanel
+        for field in enumFields {
+            result = normalizingEnum(in: result, path: field.path[...], allowed: field.allowed,
+                                     fullPath: "chatPanel." + field.path.joined(separator: "."))
+        }
+        return result
+    }
+
+    private static func normalizingEnum(in dict: [String: Any], path: ArraySlice<String>,
+                                        allowed: Set<String>, fullPath: String) -> [String: Any] {
+        guard let key = path.first, let value = dict[key], !(value is NSNull) else { return dict }
+        var result = dict
+        if path.count > 1 {
+            if let nested = value as? [String: Any] {
+                result[key] = normalizingEnum(in: nested, path: path.dropFirst(), allowed: allowed, fullPath: fullPath)
+            }
+        } else if let string = value as? String, allowed.contains(string.lowercased()) {
+            result[key] = string.lowercased()
+        } else {
+            NSLog("[BoostAI] Ignoring unknown value %@ = %@ (expected one of %@); using the default",
+                  fullPath, String(describing: value), allowed.sorted().joined(separator: ", "))
+            result.removeValue(forKey: key)
         }
         return result
     }

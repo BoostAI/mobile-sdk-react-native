@@ -266,7 +266,7 @@ final class RNBoostAIConfigConverterTests: XCTestCase {
             "header": ["title": "Still here"],
             "styling": [
                 "primaryColor": "red",
-                "contrastColor": "#FFF",
+                "contrastColor": "#FFFFF",
                 "panelBackgroundColor": "#GGGGGG",
                 "secureChatBannerBackgroundColor": "336699",
                 "secureChatBannerTextColor": "#1234567",
@@ -279,7 +279,7 @@ final class RNBoostAIConfigConverterTests: XCTestCase {
         ]])
         let styling = try XCTUnwrap(config.chatPanel?.styling)
         XCTAssertNil(styling.primaryColor)
-        XCTAssertNil(styling.contrastColor, "#RGB shorthand is not supported")
+        XCTAssertNil(styling.contrastColor, "5 digits")
         XCTAssertNil(styling.panelBackgroundColor)
         XCTAssertNil(styling.secureChatBannerBackgroundColor, "missing #")
         XCTAssertNil(styling.secureChatBannerTextColor, "7 digits")
@@ -503,13 +503,67 @@ final class RNBoostAIConfigConverterTests: XCTestCase {
         ]]]))
     }
 
-    func testUnknownEnumValuesFallBackToSDKDefaults() throws {
-        // The SDK decodes unknown enum strings leniently instead of rejecting the config.
+    func testShorthandColorsAreExpanded() throws {
+        // Android's ColorConverter accepts the CSS shorthands; the SDK's parser only reads 6/8 digits.
         let config = try RNBoostAIConfigConverter.chatConfig(from: ["chatPanel": ["styling": [
-            "pace": "warp-speed", "avatarShape": "hexagon",
+            "primaryColor": "#F00",
+            "contrastColor": "#0f08",
+            "chatBubbles": ["userTextColor": "#123"],
         ]]])
-        XCTAssertEqual(config.chatPanel?.styling?.pace, .normal)
-        XCTAssertEqual(config.chatPanel?.styling?.avatarShape, .rounded)
+        let styling = try XCTUnwrap(config.chatPanel?.styling)
+        XCTAssertEqual(rgba(styling.primaryColor), [0xFF, 0x00, 0x00, 0xFF])
+        XCTAssertEqual(rgba(styling.contrastColor), [0x00, 0xFF, 0x00, 0x88], "#RGBA, lowercase")
+        XCTAssertEqual(rgba(styling.chatBubbles?.userTextColor), [0x11, 0x22, 0x33, 0xFF], "nested section")
+
+        let out = RNBoostAIConfigConverter.configToDictionary(config)
+        XCTAssertEqual(dig(out, "chatPanel", "styling", "primaryColor") as? String, "#FF0000", "read back in long form")
+        XCTAssertEqual(dig(out, "chatPanel", "styling", "contrastColor") as? String, "#00FF0088")
+    }
+
+    func testNormalizedColor() {
+        XCTAssertEqual(RNBoostAIConfigConverter.normalizedColor("#abc"), "#aabbcc")
+        XCTAssertEqual(RNBoostAIConfigConverter.normalizedColor("#ABCD"), "#AABBCCDD")
+        XCTAssertEqual(RNBoostAIConfigConverter.normalizedColor("#A1B2C3"), "#A1B2C3")
+        XCTAssertEqual(RNBoostAIConfigConverter.normalizedColor("#A1B2C3D4"), "#A1B2C3D4")
+        for invalid: Any in ["#AB", "#ABCDE", "#ABCDEFG", "ABC", "#GGG", "", 0xABC, NSNull()] {
+            XCTAssertNil(RNBoostAIConfigConverter.normalizedColor(invalid), String(describing: invalid))
+        }
+    }
+
+    func testEnumValuesAreCaseInsensitive() throws {
+        // Android parses enums with `valueOf(value.uppercase())`; the SDK's decoders are case-sensitive.
+        let config = try RNBoostAIConfigConverter.chatConfig(from: ["chatPanel": ["styling": [
+            "pace": "FAST", "avatarShape": "Squared",
+            "buttons": ["variant": "BULLET"],
+        ]]])
+        XCTAssertEqual(config.chatPanel?.styling?.pace, .fast)
+        XCTAssertEqual(config.chatPanel?.styling?.avatarShape, .squared)
+        XCTAssertEqual(config.chatPanel?.styling?.buttons?.variant, .bullet)
+        let out = RNBoostAIConfigConverter.configToDictionary(config)
+        XCTAssertEqual(dig(out, "chatPanel", "styling", "pace") as? String, "fast")
+        XCTAssertEqual(dig(out, "chatPanel", "styling", "buttons", "variant") as? String, "bullet")
+    }
+
+    func testUnknownEnumValuesAreUnset() throws {
+        // Like Android (unknown → null): the field is left unset, so the server config / SDK default
+        // applies. The SDK's own decoder would set a fixed fallback (.normal/.rounded/.button) that
+        // overrides the server config. Non-string values would make the SDK throw; dropped too.
+        let config = try RNBoostAIConfigConverter.chatConfig(from: ["chatPanel": ["styling": [
+            "pace": "warp-speed", "avatarShape": "hexagon", "hideAvatar": true,
+            "buttons": ["variant": 3, "multiline": true],
+        ]]])
+        let styling = try XCTUnwrap(config.chatPanel?.styling)
+        XCTAssertNil(styling.pace)
+        XCTAssertNil(styling.avatarShape)
+        XCTAssertNil(styling.buttons?.variant)
+        XCTAssertEqual(styling.hideAvatar, true, "siblings survive")
+        XCTAssertEqual(styling.buttons?.multiline, true)
+    }
+
+    func testNormalizeEnumsLeavesOtherKeysAndNullsAlone() {
+        let input: [String: Any] = ["styling": ["pace": NSNull(), "primaryColor": "#FFFFFF"], "header": ["title": "FAST"]]
+        assertJSONEqual(RNBoostAIConfigConverter.normalizeEnums(input), input, path: "chatPanel")
+        assertJSONEqual(RNBoostAIConfigConverter.normalizeEnums(["styling": "oops"]), ["styling": "oops"], path: "non-dict")
     }
 
     func testNilAndEmptyConfig() throws {

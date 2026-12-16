@@ -33,6 +33,7 @@ final class RNBoostAIChatViewController: ChatViewController, ChatViewControllerD
     private let urlHandler = RNBoostAIUrlHandler.shared
     private lazy var feedbackDelegate = RNBoostAIFeedbackDelegate(panel: self)
     private var filterObserverToken: ObservationToken?
+    private var attachObserverToken: ObservationToken?
     private var hasStarted = false
 
     init(customConfig: ChatConfig?, isEmbedded: Bool, isDialog: Bool, startConversationOnLoad: Bool) {
@@ -51,6 +52,7 @@ final class RNBoostAIChatViewController: ChatViewController, ChatViewControllerD
 
     deinit {
         filterObserverToken?.cancel()
+        attachObserverToken?.cancel()
     }
 
     /// Many SDK paths branch on `presentingViewController` ("we are in a modal"): close/minimize
@@ -93,6 +95,41 @@ final class RNBoostAIChatViewController: ChatViewController, ChatViewControllerD
     /// Opened with `startConversationOnLoad: false` and not started yet.
     var isWaitingForStart: Bool {
         return isViewLoaded && !hasStarted
+    }
+
+    // MARK: - Released waiting panels
+
+    /// A waiting panel that `startPanelConversation` did not start (another panel sends the
+    /// START/RESUME): show that conversation once it has messages, without sending a command.
+    ///
+    /// In SDK 1.3.5 a panel only replays the backend's messages, registers its message observer and
+    /// unblocks input in `startOrResumeConversation`, so without this a released panel stays empty
+    /// with input blocked (Android's released panels observe the backend regardless).
+    func attachWhenConversationExists() {
+        guard isWaitingForStart else { return }
+        hasStarted = true
+        if !backend.messages.isEmpty {
+            attachToConversation()
+            return
+        }
+        // The SDK appends a response to `messages` before it notifies observers.
+        attachObserverToken = backend.addMessageObserver(self) { [weak self] message, _ in
+            guard message != nil else { return }
+            DispatchQueue.main.async { self?.attachToConversation() }
+        }
+    }
+
+    private func attachToConversation() {
+        guard !backend.messages.isEmpty else { return }
+        attachObserverToken?.cancel()
+        attachObserverToken = nil
+        // What `start()` does before `startOrResumeConversation` (minus the stored-conversation
+        // lookup, which only matters for a panel that sends a command).
+        updateStyle(config: backend.config)
+        setupEventListeners()
+        RNBoostAIChatPanels.withoutUserToken(backend) {
+            startOrResumeConversation(conversationId: nil)
+        }
     }
 
     // MARK: - Header (isDialog)
@@ -223,9 +260,9 @@ enum RNBoostAIChatPanels {
     }
 
     /// Start the conversation in ONE waiting panel — the one on screen if there are several — and
-    /// release the others: they observe the same `ChatBackend` and show that conversation, so
-    /// starting each would send duplicate STARTs. Same rule as the Android wrapper. Returns whether
-    /// a panel was started.
+    /// release the others: starting each would send duplicate STARTs/RESUMEs. The released panels
+    /// show the started conversation once it has messages (`attachWhenConversationExists`). Same rule
+    /// as the Android wrapper. Returns whether a panel was started.
     @discardableResult
     static func startWaitingPanels(userToken: String?, customPayload: AnyCodable?) -> Bool {
         let panels = waitingPanels.allObjects.filter { $0.isWaitingForStart }
@@ -234,7 +271,21 @@ enum RNBoostAIChatPanels {
             return false
         }
         panel.start(userToken: userToken, customPayload: customPayload)
+        for released in panels where released !== panel {
+            released.attachWhenConversationExists()
+        }
         return true
+    }
+
+    /// Runs `body` with `backend.userToken` cleared, then restores it. The SDK's
+    /// `startOrResumeConversation` only replays and observes (no command) when the backend has
+    /// messages and no user token; with a token it always sends RESUME. Synchronous on the main
+    /// queue, so no command can be built in between.
+    static func withoutUserToken(_ backend: ChatBackend, _ body: () -> Void) {
+        let userToken = backend.userToken
+        backend.userToken = nil
+        defer { backend.userToken = userToken }
+        body()
     }
 
     /// Present a chat panel in a navigation controller (header with title, filter, menu) and
