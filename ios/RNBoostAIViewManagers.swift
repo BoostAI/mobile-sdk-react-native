@@ -97,18 +97,20 @@ class RNChatViewContainer: UIView {
     }
 
     /// Same behaviour as Android: remove the embedded chat (the view stays mounted but empty;
-    /// unmount it or mount a new one to show the chat again), stop polling and publish
-    /// `chatPanelClosed`. Also what the header's close button does in dialog mode.
+    /// unmount it or mount a new one to show the chat again), suspend polling (unless another chat
+    /// panel is on screen) and publish `chatPanelClosed`. Also what the header's close button does
+    /// in dialog mode.
     func closeChat() {
-        guard chatViewController != nil else { return }
+        guard let chatVC = chatViewController else { return }
         isClosed = true
         teardownChatViewController()
-        ChatBackend.shared.stopPolling()
+        RNBoostAIModule.chatPanelGone(anotherPanelVisible: RNBoostAIChatPanels.isAnotherPanelVisible(excluding: chatVC))
         BoostUIEvents.shared.publishEvent(event: .chatPanelClosed)
     }
 
     /// The header's minimize button (dialog mode): like the SDK's minimize, the chat goes away
-    /// and the conversation (and human-chat polling) carries on.
+    /// and the conversation (and human-chat polling) carries on, also when the view is unmounted
+    /// afterwards.
     private func minimizeChat() {
         guard chatViewController != nil else { return }
         isClosed = true
@@ -170,8 +172,13 @@ class RNChatViewContainer: UIView {
         RNBoostAIModule.chatPanelBecameVisible()
     }
 
+    /// Unmounted. The SDK has no disappear hook that stops polling for a panel that is not
+    /// presented, so a chat still showing here is treated like a close (without the event).
     override func removeFromSuperview() {
-        teardownChatViewController()
+        if let chatVC = chatViewController {
+            teardownChatViewController()
+            RNBoostAIModule.chatPanelGone(anotherPanelVisible: RNBoostAIChatPanels.isAnotherPanelVisible(excluding: chatVC))
+        }
         super.removeFromSuperview()
     }
 }

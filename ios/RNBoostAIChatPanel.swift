@@ -35,12 +35,18 @@ final class RNBoostAIChatViewController: ChatViewController, ChatViewControllerD
     private var filterObserverToken: ObservationToken?
     private var attachObserverToken: ObservationToken?
     private var hasStarted = false
+    /// Input stays blocked from load until the panel has a conversation (`startOrResumeConversation`):
+    /// a waiting panel, and a released one until it attaches. Like Android's waiting panels.
+    private(set) var isInputHeld = false
+    /// Set while `attachToConversation` runs the SDK's `startOrResumeConversation`.
+    private var isAttaching = false
 
     init(customConfig: ChatConfig?, isEmbedded: Bool, isDialog: Bool, startConversationOnLoad: Bool) {
         self.isEmbedded = isEmbedded
         self.isDialog = isDialog
         super.init(backend: ChatBackend.shared, customConfig: customConfig)
         self.startConversationOnLoad = startConversationOnLoad
+        RNBoostAIChatPanels.register(self)
         chatResponseViewDataSource = elementRenderer
         urlHandlingDelegate = urlHandler
         delegate = self
@@ -69,6 +75,11 @@ final class RNBoostAIChatViewController: ChatViewController, ChatViewControllerD
         super.viewDidLoad()  // calls start() when `startConversationOnLoad`
         if !hasStarted {
             RNBoostAIChatPanels.addWaiting(self)
+            // The SDK's `isBlocked` defaults to true but its didSet (which makes the text view
+            // read-only and disables the submit button) only runs from `startOrResumeConversation`,
+            // so a waiting panel would accept typing and Return would send (starting a conversation).
+            isInputHeld = true
+            isBlocked = true
         }
         // The filter picker rebuilds the header items, then publishes filterValuesChanged
         // (synchronously, on the main queue).
@@ -90,6 +101,34 @@ final class RNBoostAIChatViewController: ChatViewController, ChatViewControllerD
     override func start(userToken: String? = nil, customPayload: AnyCodable? = nil) {
         hasStarted = true
         super.start(userToken: userToken, customPayload: customPayload)
+    }
+
+    /// Replays and observes the backend's conversation and sets `isBlocked` from the backend: from
+    /// here on the panel has a conversation and input follows the SDK.
+    override func startOrResumeConversation(conversationId: String? = nil) {
+        isInputHeld = false
+        super.startOrResumeConversation(conversationId: conversationId)
+    }
+
+    /// The SDK's Return key and submit button: Return reaches `sendText` without checking
+    /// `isBlocked`, so a held panel refuses here as well.
+    override func sendText() {
+        guard !isInputHeld else { return }
+        super.sendText()
+    }
+
+    /// The SDK's `startOrResumeConversation` calls this before deciding whether to send a command,
+    /// and it sets `backend.userToken` from the config's `chatPanel.settings.userToken`. While
+    /// attaching that would turn the replay into a RESUME (re-running `triggerActionOnResume`), so
+    /// the token is left as `attachToConversation` set it.
+    override func setBackendProperties(config: ChatConfig? = nil) {
+        guard isAttaching else {
+            super.setBackendProperties(config: config)
+            return
+        }
+        let userToken = backend.userToken
+        super.setBackendProperties(config: config)
+        backend.userToken = userToken
     }
 
     /// Opened with `startConversationOnLoad: false` and not started yet.
@@ -127,6 +166,8 @@ final class RNBoostAIChatViewController: ChatViewController, ChatViewControllerD
         // lookup, which only matters for a panel that sends a command).
         updateStyle(config: backend.config)
         setupEventListeners()
+        isAttaching = true
+        defer { isAttaching = false }
         RNBoostAIChatPanels.withoutUserToken(backend) {
             startOrResumeConversation(conversationId: nil)
         }
@@ -254,6 +295,17 @@ private final class RNBoostAIFeedbackDelegate: ConversationFeedbackDelegate {
 enum RNBoostAIChatPanels {
 
     private static let waitingPanels = NSHashTable<RNBoostAIChatViewController>.weakObjects()
+    private static let panels = NSHashTable<RNBoostAIChatViewController>.weakObjects()
+
+    /// Every wrapper chat panel (embedded, modal, avatar), for `isAnotherPanelVisible`.
+    static func register(_ panel: RNBoostAIChatViewController) {
+        panels.add(panel)
+    }
+
+    /// Whether a wrapper chat panel other than `excluded` is on screen.
+    static func isAnotherPanelVisible(excluding excluded: RNBoostAIChatViewController?) -> Bool {
+        return panels.allObjects.contains { $0 !== excluded && $0.viewIfLoaded?.window != nil }
+    }
 
     static func addWaiting(_ panel: RNBoostAIChatViewController) {
         waitingPanels.add(panel)
@@ -279,8 +331,9 @@ enum RNBoostAIChatPanels {
 
     /// Runs `body` with `backend.userToken` cleared, then restores it. The SDK's
     /// `startOrResumeConversation` only replays and observes (no command) when the backend has
-    /// messages and no user token; with a token it always sends RESUME. Synchronous on the main
-    /// queue, so no command can be built in between.
+    /// messages and no user token; with a token it always sends RESUME. (It also re-reads a config
+    /// `userToken`, which the panel's `setBackendProperties` override skips while attaching.)
+    /// Synchronous on the main queue, so no command can be built in between.
     static func withoutUserToken(_ backend: ChatBackend, _ body: () -> Void) {
         let userToken = backend.userToken
         backend.userToken = nil

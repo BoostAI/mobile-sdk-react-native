@@ -7,6 +7,7 @@
 //    RNBoostAIModule.message(for: Error) -> String             (promise rejection / onError message)
 //    RNBoostAIModule.sendFeedback(_:value:resolve:reject:)     (rejection of unmapped values)
 //    RNBoostAIModule.isInHumanChat(chatStatus:poll:lastResponse:) (isInHumanChat / allowPolling)
+//    RNBoostAIModule.pollingAfterChatPanelGone(...)           (embedded chat closed / unmounted)
 //    RNBoostAIModule.resetConversationState()                  (resetConversation, domain switch)
 //    RNBoostAIModule init                                      (JS reload clears explicit filter values)
 //    UI event names: emitted as `BoostUIEvents.Event.rawValue` (RNBoostAIModule.registerObservers), so
@@ -183,6 +184,16 @@ final class RNBoostAIModuleHelpersTests: XCTestCase {
 
     // Not unit-testable yet: `emitError` builds `["error", "code"]` inline (TS `ErrorEvent.body` is
     // never set on iOS). Extract a pure `errorEventBody(_:) -> [String: Any]` to test it here.
+
+    // MARK: - Polling after an embedded chat goes away
+
+    /// Android: the removed fragment suspends polling; a chat view still on screen gets it back.
+    func testPollingAfterChatPanelGone() {
+        XCTAssertEqual(RNBoostAIModule.pollingAfterChatPanelGone(anotherPanelVisible: false, inHumanChat: false), .suspend)
+        XCTAssertEqual(RNBoostAIModule.pollingAfterChatPanelGone(anotherPanelVisible: false, inHumanChat: true), .suspend)
+        XCTAssertEqual(RNBoostAIModule.pollingAfterChatPanelGone(anotherPanelVisible: true, inHumanChat: false), .allow)
+        XCTAssertEqual(RNBoostAIModule.pollingAfterChatPanelGone(anotherPanelVisible: true, inHumanChat: true), .allowAndRestart)
+    }
 
     // MARK: - Conversation reset
 

@@ -3,8 +3,9 @@
 //  boostai-react-native Unit Tests
 //
 //  `startPanelConversation` with several waiting panels (RNBoostAIChatPanels.startWaitingPanels):
-//  exactly one START/RESUME goes out, and the released panels show the conversation with input
-//  enabled. Runs against `ChatBackend.shared` with the chat endpoint answered by a URLProtocol stub,
+//  exactly one START/RESUME goes out (also with a config `userToken`), and the released panels show
+//  the conversation with input enabled. Waiting panels block input (typing, Return, submit). Polling
+//  after an embedded chat is closed/unmounted, with and without another panel on screen. Runs against `ChatBackend.shared` with the chat endpoint answered by a URLProtocol stub,
 //  so nothing leaves the machine.
 //
 
@@ -98,13 +99,45 @@ final class RNBoostAIChatPanelTests: XCTestCase {
         super.tearDown()
     }
 
-    private func waitingPanel() -> RNBoostAIChatViewController {
-        let panel = RNBoostAIChatViewController(customConfig: nil, isEmbedded: true, isDialog: false,
+    private func waitingPanel(customConfig: ChatConfig? = nil) -> RNBoostAIChatViewController {
+        let panel = RNBoostAIChatViewController(customConfig: customConfig, isEmbedded: true, isDialog: false,
                                                 startConversationOnLoad: false)
         panel.loadViewIfNeeded()  // registers it as waiting
         XCTAssertTrue(panel.isWaitingForStart)
-        XCTAssertTrue(panel.isBlocked, "SDK default until a conversation is attached")
+        assertInputBlocked(panel)
         return panel
+    }
+
+    private func assertInputBlocked(_ panel: RNBoostAIChatViewController,
+                                    file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(panel.isInputHeld, file: file, line: line)
+        XCTAssertTrue(panel.isBlocked, file: file, line: line)
+        XCTAssertFalse(panel.inputTextView.isEditable, "no typing", file: file, line: line)
+        XCTAssertFalse(panel.submitTextButton.isEnabled, file: file, line: line)
+    }
+
+    private func assertInputEnabled(_ panel: RNBoostAIChatViewController,
+                                    file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertFalse(panel.isInputHeld, file: file, line: line)
+        XCTAssertFalse(panel.isBlocked, file: file, line: line)
+        XCTAssertTrue(panel.inputTextView.isEditable, file: file, line: line)
+    }
+
+    /// Text in the composer, then Return (the SDK's text view delegate) and the submit action.
+    private func typeAndSend(_ panel: RNBoostAIChatViewController, _ text: String) {
+        panel.inputTextView.text = text
+        let accepted = panel.textView(panel.inputTextView,
+                                      shouldChangeTextIn: NSRange(location: text.count, length: 0),
+                                      replacementText: "\n")
+        XCTAssertFalse(accepted, "Return never inserts a newline")
+        panel.sendText()
+    }
+
+    /// Lets in-flight requests reach the stub and responses reach the observers.
+    private func settle(_ seconds: TimeInterval = 0.3) {
+        let settled = expectation(description: "settled")
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { settled.fulfill() }
+        wait(for: [settled], timeout: seconds + 2)
     }
 
     private func waitUntil(_ description: String, timeout: TimeInterval = 5, _ condition: @escaping () -> Bool) {
@@ -147,7 +180,7 @@ final class RNBoostAIChatPanelTests: XCTestCase {
         }
         XCTAssertEqual(ChatStubProtocol.recorded, ["START"], "exactly one command")
         for panel in panels {
-            XCTAssertFalse(panel.isBlocked, "input enabled")
+            assertInputEnabled(panel)
             XCTAssertFalse(panel.isWaitingForStart)
         }
         XCTAssertFalse(RNBoostAIChatPanels.startWaitingPanels(userToken: nil, customPayload: nil),
@@ -170,7 +203,31 @@ final class RNBoostAIChatPanelTests: XCTestCase {
         XCTAssertEqual(ChatStubProtocol.recorded, ["RESUME"], "exactly one command")
         XCTAssertEqual(backend.userToken, "token", "token restored after attaching")
         for panel in panels {
-            XCTAssertFalse(panel.isBlocked, "input enabled")
+            assertInputEnabled(panel)
+        }
+    }
+
+    func testConfigUserTokenOneResumeAndNoExtraCommandForReleasedPanels() throws {
+        // `chatPanel.settings.userToken`: the SDK's `startOrResumeConversation` sets the token from
+        // the config (`setBackendProperties`) before it decides whether to send a command, so without
+        // the panel's override a released panel would send a second RESUME (and re-run
+        // `triggerActionOnResume`).
+        let config = try RNBoostAIConfigConverter.chatConfig(from: [
+            "chatPanel": ["settings": ["userToken": "config-token"]],
+        ])
+        ChatStubProtocol.reset(response: Self.responseJSON(id: "1", text: "Resumed"))
+        let panels = [waitingPanel(customConfig: config), waitingPanel(customConfig: config)]
+
+        XCTAssertTrue(RNBoostAIChatPanels.startWaitingPanels(userToken: nil, customPayload: nil))
+
+        waitUntil("both panels show the conversation") {
+            panels.allSatisfy { $0.responses.map(\.id) == ["1"] }
+        }
+        settle()
+        XCTAssertEqual(ChatStubProtocol.recorded, ["RESUME"], "exactly one command")
+        XCTAssertEqual(backend.userToken, "config-token", "token restored after attaching")
+        for panel in panels {
+            assertInputEnabled(panel)
         }
     }
 
@@ -187,7 +244,12 @@ final class RNBoostAIChatPanelTests: XCTestCase {
         wait(for: [settled], timeout: 2)
 
         XCTAssertTrue(backend.messages.isEmpty)
-        XCTAssertEqual(panels.filter { $0.isBlocked }.count, 1, "the released panel is still blocked")
+        let held = panels.filter { $0.isInputHeld }
+        XCTAssertEqual(held.count, 1, "the released panel is still blocked")
+        held.forEach { assertInputBlocked($0) }
+        held.forEach { typeAndSend($0, "hello") }
+        settle()
+        XCTAssertEqual(ChatStubProtocol.recorded, ["START"], "a released panel sends nothing")
 
         // A later conversation (e.g. a retry) still reaches it.
         ChatStubProtocol.reset(response: Self.responseJSON(id: "1", text: "Welcome"))
@@ -195,6 +257,70 @@ final class RNBoostAIChatPanelTests: XCTestCase {
         waitUntil("both panels show the welcome") {
             panels.allSatisfy { $0.responses.map(\.id) == ["1"] }
         }
-        XCTAssertTrue(panels.allSatisfy { !$0.isBlocked })
+        panels.forEach { assertInputEnabled($0) }
+    }
+
+    // MARK: - Input while waiting
+
+    func testWaitingPanelSendsNothingOnReturnOrSubmit() {
+        ChatStubProtocol.reset(response: Self.responseJSON(id: "1", text: "Welcome"))
+        let panel = waitingPanel()
+
+        typeAndSend(panel, "hello")
+        settle()
+
+        XCTAssertEqual(ChatStubProtocol.recorded, [], "no anonymous conversation started")
+        XCTAssertTrue(backend.messages.isEmpty)
+        XCTAssertTrue(panel.isWaitingForStart, "still waiting for startPanelConversation")
+        assertInputBlocked(panel)
+    }
+
+    func testStartedWaitingPanelAcceptsInput() {
+        ChatStubProtocol.reset(response: Self.responseJSON(id: "1", text: "Welcome"))
+        let panel = waitingPanel()
+        XCTAssertTrue(RNBoostAIChatPanels.startWaitingPanels(userToken: nil, customPayload: nil))
+        waitUntil("the panel shows the welcome") { panel.responses.map(\.id) == ["1"] }
+        assertInputEnabled(panel)
+
+        ChatStubProtocol.reset(response: Self.responseJSON(id: "2", text: "Reply"))
+        typeAndSend(panel, "hello")
+        waitUntil("the message was sent") { ChatStubProtocol.recorded == ["POST"] }
+    }
+
+    func testPanelStartedOnLoadIsNotHeld() {
+        ChatStubProtocol.reset(response: Self.responseJSON(id: "1", text: "Welcome"))
+        let panel = RNBoostAIChatViewController(customConfig: nil, isEmbedded: true, isDialog: false,
+                                                startConversationOnLoad: true)
+        panel.loadViewIfNeeded()
+        XCTAssertFalse(panel.isInputHeld)
+        XCTAssertFalse(panel.isWaitingForStart)
+        waitUntil("the panel shows the welcome") { panel.responses.map(\.id) == ["1"] }
+        assertInputEnabled(panel)
+    }
+
+    // MARK: - Polling after an embedded chat goes away
+
+    func testPanelGoneWithNoOtherPanelOnScreenSuspendsPolling() {
+        _ = waitingPanel()  // loaded, not in a window
+        XCTAssertFalse(RNBoostAIChatPanels.isAnotherPanelVisible(excluding: nil))
+
+        RNBoostAIModule.chatPanelGone(anotherPanelVisible: RNBoostAIChatPanels.isAnotherPanelVisible(excluding: nil))
+        XCTAssertTrue(RNBoostAIModule.isPollingSuspended)
+    }
+
+    func testPanelGoneWithAnotherPanelOnScreenAllowsPolling() {
+        let gone = waitingPanel()
+        let visible = waitingPanel()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        window.rootViewController = visible
+        window.isHidden = false
+        defer { window.isHidden = true }
+        XCTAssertTrue(RNBoostAIChatPanels.isAnotherPanelVisible(excluding: gone))
+        XCTAssertFalse(RNBoostAIChatPanels.isAnotherPanelVisible(excluding: visible), "the visible one is excluded")
+
+        RNBoostAIModule.chatPanelGone(anotherPanelVisible: false)
+        XCTAssertTrue(RNBoostAIModule.isPollingSuspended)
+        RNBoostAIModule.chatPanelGone(anotherPanelVisible: RNBoostAIChatPanels.isAnotherPanelVisible(excluding: gone))
+        XCTAssertFalse(RNBoostAIModule.isPollingSuspended, "the visible panel lifts the suspension")
     }
 }

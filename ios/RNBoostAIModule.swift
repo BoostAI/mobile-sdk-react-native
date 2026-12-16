@@ -739,6 +739,46 @@ class RNBoostAIModule: RCTEventEmitter {
         DispatchQueue.main.async { setPollingSuspended(false) }
     }
 
+    /// Main queue only. Whether `suspendPolling` is in effect.
+    static var isPollingSuspended: Bool {
+        return pollingSuspended
+    }
+
+    enum PollingAfterPanelGone: Equatable {
+        /// No wrapper chat panel left on screen: `suspendPolling`.
+        case suspend
+        /// Another panel is on screen: `allowPolling` (lift a suspension) ...
+        case allow
+        /// ... and restart the timer, since the conversation is in human chat.
+        case allowAndRestart
+    }
+
+    /// What happens to human-chat polling when an embedded chat is closed or unmounted. Same rule as
+    /// the Android wrapper (the removed fragment's `onPause` suspends polling; `onFragmentRemoved`
+    /// hands it back to a chat view still on screen). Minimize is not a "gone": polling carries on.
+    static func pollingAfterChatPanelGone(anotherPanelVisible: Bool, inHumanChat: Bool) -> PollingAfterPanelGone {
+        guard anotherPanelVisible else { return .suspend }
+        return inHumanChat ? .allowAndRestart : .allow
+    }
+
+    /// An embedded chat was closed or unmounted. Suspend (not just stop: the iOS SDK restarts the
+    /// timer from every human-chat response, e.g. one in flight) unless another wrapper chat panel
+    /// is on screen. Main queue only.
+    static func chatPanelGone(anotherPanelVisible: Bool) {
+        let backend = ChatBackend.shared
+        switch pollingAfterChatPanelGone(anotherPanelVisible: anotherPanelVisible,
+                                         inHumanChat: isInHumanChat(backend)) {
+        case .suspend:
+            setPollingSuspended(true)
+            backend.stopPolling()
+        case .allow:
+            setPollingSuspended(false)
+        case .allowAndRestart:
+            setPollingSuspended(false)
+            backend.startPolling()
+        }
+    }
+
     // MARK: - Files
 
     /// Upload local files to the file-upload service, then post them as a FILES message.
