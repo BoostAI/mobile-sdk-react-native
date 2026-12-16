@@ -86,6 +86,11 @@ export function createNativeBoostAIMock(): NativeBoostAIMock {
     // Human chat
     poll: resolves(fixtureMessage),
     pollStop: resolves(fixtureMessage),
+    startPolling: jest.fn(),
+    stopPolling: jest.fn(),
+    suspendPolling: jest.fn(),
+    allowPolling: jest.fn(),
+    isInHumanChat: resolves(false),
     // Files / download / state
     sendFiles: resolves(fixtureMessage),
     downloadConversation: resolves({ download: 'transcript' }),

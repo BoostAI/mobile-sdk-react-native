@@ -28,6 +28,16 @@ export interface StartOptions {
   filterValues?: string[];
 }
 
+/** A local file for `BoostAI.sendFiles`. */
+export interface FileToSend {
+  /** `file://` URI (iOS and Android) or `content://` URI (Android) */
+  uri: string;
+  /** File name sent to the upload service; derived from the URI when omitted */
+  name?: string;
+  /** MIME type; derived from the file extension when omitted */
+  type?: string;
+}
+
 export interface ResumeOptions {
   /** Conversation id to resume */
   conversationId?: string;

@@ -172,14 +172,18 @@ export interface MessageFeedback {
   selectedColor?: string;
 }
 
+/**
+ * Custom fonts. Android: names registered with `BoostAI.registerFont`. iOS: font PostScript names (fonts
+ * bundled with the app); each is used at the SDK's default size for that text style.
+ */
 export interface Fonts {
-  /** Font name for body text (must be registered via registerFont) */
+  /** Font for body text */
   bodyFont?: string;
-  /** Font name for headlines (must be registered via registerFont) */
+  /** Font for headlines */
   headlineFont?: string;
-  /** Font name for footnote text (must be registered via registerFont) */
+  /** Font for footnote text */
   footnoteFont?: string;
-  /** Font name for menu items (must be registered via registerFont) */
+  /** Font for menu items */
   menuItemFont?: string;
 }
 

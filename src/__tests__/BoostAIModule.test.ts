@@ -116,6 +116,11 @@ describe('argument forwarding', () => {
     // Human chat
     ['poll', [], []],
     ['pollStop', [], []],
+    ['startPolling', [], []],
+    ['stopPolling', [], []],
+    ['suspendPolling', [], []],
+    ['allowPolling', [], []],
+    ['isInHumanChat', [], []],
     // Files / download / state
     ['sendFiles', [files], [files, null]],
     ['sendFiles', [files, 'see attached'], [files, 'see attached']],

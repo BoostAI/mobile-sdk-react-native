@@ -66,6 +66,11 @@ export interface Spec extends TurboModule {
 
   poll(): Promise<UnsafeObject>;
   pollStop(): Promise<UnsafeObject>;
+  startPolling(): void;
+  stopPolling(): void;
+  suspendPolling(): void;
+  allowPolling(): void;
+  isInHumanChat(): Promise<boolean>;
 
   // ==================== File Upload ====================
 

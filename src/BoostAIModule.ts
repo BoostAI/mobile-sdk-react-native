@@ -17,6 +17,7 @@ import type {
   StartOptions,
   ResumeOptions,
   FeedbackValue,
+  FileToSend,
 } from './types';
 
 /** Numeric feedback codes understood by both native modules. */
@@ -143,9 +144,13 @@ class BoostAIModuleClass {
   }
 
   /**
-   * Register a custom font resource
+   * Register a custom font for use in `chatPanel.styling.fonts` (Android).
+   *
+   * Android: maps `name` to an `R.font.*` resource. iOS: no registration needed: use the font's
+   * PostScript name in `styling.fonts` (fonts bundled through `UIAppFonts` are available automatically);
+   * this call is a no-op. Register the Android font under its iOS PostScript name to share one config.
    * @param name - Font name to use in config
-   * @param resourceId - Android R.font.* resource ID
+   * @param resourceId - Android `R.font.*` resource ID
    */
   registerFont(name: string, resourceId: number): void {
     BoostAIModuleNative.registerFont(name, resourceId);
@@ -395,15 +400,47 @@ class BoostAIModuleClass {
     return BoostAIModuleNative.pollStop();
   }
 
+  /**
+   * Start the human-chat poll loop (the native chat panels do this automatically; use it for a
+   * headless/custom UI). New messages arrive through `addMessageListener`.
+   */
+  startPolling(): void {
+    BoostAIModuleNative.startPolling();
+  }
+
+  /** Stop the human-chat poll loop. */
+  stopPolling(): void {
+    BoostAIModuleNative.stopPolling();
+  }
+
+  /**
+   * Pause polling temporarily (e.g. while the app is in the background) without forgetting that the
+   * conversation is in human chat. Resume with `allowPolling()`.
+   */
+  suspendPolling(): void {
+    BoostAIModuleNative.suspendPolling();
+  }
+
+  /** Resume polling after `suspendPolling()`; restarts the poll loop if the conversation is in human chat. */
+  allowPolling(): void {
+    BoostAIModuleNative.allowPolling();
+  }
+
+  /** Whether the conversation is currently queued for or assigned to a human agent. */
+  isInHumanChat(): Promise<boolean> {
+    return BoostAIModuleNative.isInHumanChat();
+  }
+
   // ==================== File Upload ====================
 
   /**
-   * Send files
-   * @param files - Array of file objects
+   * Upload files to the configured file-upload service (`settings.fileUploadServiceEndpointUrl`) and post
+   * them to the conversation.
+   * @param files - Local files: `{ uri, name?, type? }` (`file://` URIs; also `content://` on Android)
    * @param message - Optional message text
    * @returns Promise resolving to API message
    */
-  sendFiles(files: any[], message?: string): Promise<APIMessage> {
+  sendFiles(files: FileToSend[], message?: string): Promise<APIMessage> {
     return BoostAIModuleNative.sendFiles(files, message || null);
   }
 
