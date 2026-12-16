@@ -1,0 +1,268 @@
+//
+//  RNBoostAIChatPanel.swift
+//  BoostAI React Native
+//
+//  The SDK's ChatViewController as used by every chat panel the wrapper creates (embedded
+//  `BoostAIChatView`, `openChatModal`, `BoostAIAvatarView`): custom element rendering, URL
+//  handling, `startConversationOnLoad` and the `isDialog` header buttons.
+//
+
+import Foundation
+import UIKit
+import BoostAI
+
+final class RNBoostAIChatViewController: ChatViewController, ChatViewControllerDelegate {
+
+    /// Embedded in a React Native view (`BoostAIChatView`) rather than presented by the wrapper.
+    let isEmbedded: Bool
+
+    /// Show close and minimize in the header (minimize hidden by `header.hideMinimizeButton`).
+    var isDialog: Bool {
+        didSet {
+            if isViewLoaded && isDialog != oldValue { applyHeaderPolicy() }
+        }
+    }
+
+    /// Embedded panels only: the header's close/minimize (and the feedback sheet's close in dialog
+    /// mode) remove the embedded chat instead of dismissing anything.
+    var onEmbeddedClose: (() -> Void)?
+    var onEmbeddedMinimize: (() -> Void)?
+
+    /// `chatResponseViewDataSource`, `urlHandlingDelegate` and `delegate` are weak in the SDK.
+    private let elementRenderer = RNBoostAIElementRenderer.shared
+    private let urlHandler = RNBoostAIUrlHandler.shared
+    private lazy var feedbackDelegate = RNBoostAIFeedbackDelegate(panel: self)
+    private var filterObserverToken: ObservationToken?
+    private var hasStarted = false
+
+    init(customConfig: ChatConfig?, isEmbedded: Bool, isDialog: Bool, startConversationOnLoad: Bool) {
+        self.isEmbedded = isEmbedded
+        self.isDialog = isDialog
+        super.init(backend: ChatBackend.shared, customConfig: customConfig)
+        self.startConversationOnLoad = startConversationOnLoad
+        chatResponseViewDataSource = elementRenderer
+        urlHandlingDelegate = urlHandler
+        delegate = self
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    deinit {
+        filterObserverToken?.cancel()
+    }
+
+    /// Many SDK paths branch on `presentingViewController` ("we are in a modal"): close/minimize
+    /// buttons, delete conversation (dismisses), the feedback sheet's close, the swipe-dismiss
+    /// observer. For a child view controller UIKit answers with the presenter of the nearest
+    /// presented *ancestor*, so an embedded chat inside an RN `<Modal>` or a modally presented
+    /// screen would dismiss (or hijack the presentation delegate of) the host screen. An embedded
+    /// panel is never presented itself.
+    override var presentingViewController: UIViewController? {
+        return isEmbedded ? nil : super.presentingViewController
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()  // calls start() when `startConversationOnLoad`
+        if !hasStarted {
+            RNBoostAIChatPanels.addWaiting(self)
+        }
+        // The filter picker rebuilds the header items, then publishes filterValuesChanged
+        // (synchronously, on the main queue).
+        filterObserverToken = BoostUIEvents.shared.addEventObserver(self) { [weak self] event, _ in
+            guard event == .filterValuesChanged else { return }
+            if Thread.isMainThread {
+                self?.applyHeaderPolicy()
+            } else {
+                DispatchQueue.main.async { self?.applyHeaderPolicy() }
+            }
+        }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)  // rebuilds the header items
+        applyHeaderPolicy()
+    }
+
+    override func start(userToken: String? = nil, customPayload: AnyCodable? = nil) {
+        hasStarted = true
+        super.start(userToken: userToken, customPayload: customPayload)
+    }
+
+    /// Opened with `startConversationOnLoad: false` and not started yet.
+    var isWaitingForStart: Bool {
+        return isViewLoaded && !hasStarted
+    }
+
+    // MARK: - Header (isDialog)
+
+    private static let sdkCloseAction = "_closeConversation"
+    private static let sdkMinimizeAction = "minimizeSelf"
+    private static let ownCloseAction = NSStringFromSelector(#selector(embeddedCloseTapped))
+    private static let ownMinimizeAction = NSStringFromSelector(#selector(embeddedMinimizeTapped))
+
+    /// The SDK adds close/minimize exactly when the panel is presented (`setupNavigationItems`).
+    /// Presented panels keep them only in dialog mode; embedded panels (never "presented", see
+    /// `presentingViewController`) get the wrapper's own close/minimize in dialog mode.
+    private func applyHeaderPolicy() {
+        var items = navigationItem.rightBarButtonItems ?? []
+        let removed: Set<String> = isEmbedded || !isDialog
+            ? [Self.sdkCloseAction, Self.sdkMinimizeAction, Self.ownCloseAction, Self.ownMinimizeAction]
+            : [Self.ownCloseAction, Self.ownMinimizeAction]
+        items.removeAll { !removed.isDisjoint(with: actions(of: $0)) }
+
+        if isEmbedded && isDialog {
+            var own = [barButtonItem(image: closeIconImage, action: #selector(embeddedCloseTapped))]
+            let hideMinimizeButton = customConfig?.chatPanel?.header?.hideMinimizeButton
+                ?? backend.config?.chatPanel?.header?.hideMinimizeButton
+                ?? false
+            if !hideMinimizeButton {
+                own.append(barButtonItem(image: minimizeIconImage, action: #selector(embeddedMinimizeTapped)))
+            }
+            // Same position as the SDK's: first (right-most)
+            items.insert(contentsOf: own, at: 0)
+        }
+        navigationItem.rightBarButtonItems = items
+    }
+
+    private func actions(of item: UIBarButtonItem) -> Set<String> {
+        guard let button = item.customView as? UIButton else { return [] }
+        return Set(button.actions(forTarget: self, forControlEvent: .touchUpInside) ?? [])
+    }
+
+    /// Same look as the SDK's (private) `createNavigationItem`.
+    private func barButtonItem(image: UIImage?, action: Selector) -> UIBarButtonItem {
+        let button = UIButton(type: .system)
+        button.addTarget(self, action: action, for: .touchUpInside)
+        button.setImage(image, for: .normal)
+        button.frame = CGRect(x: 0, y: 0, width: 32, height: 44)
+        let item = UIBarButtonItem(customView: button)
+        if #available(iOS 26.0, *) {
+            item.hidesSharedBackground = true
+        }
+        return item
+    }
+
+    /// Mirrors the SDK's `_closeConversation`: ask for conversation feedback first (when the config
+    /// requests it and the user has written something), close when it is already showing.
+    @objc private func embeddedCloseTapped() {
+        if feedbackViewController == nil && shouldRequestFeedback {
+            showConversationFeedbackInput()
+        } else {
+            onEmbeddedClose?()
+        }
+    }
+
+    @objc private func embeddedMinimizeTapped() {
+        onEmbeddedMinimize?()
+    }
+
+    private var shouldRequestFeedback: Bool {
+        guard let config = backend.config else { return false }
+        let requestFeedback = customConfig?.chatPanel?.settings?.requestFeedback
+            ?? config.chatPanel?.settings?.requestFeedback
+            ?? ChatConfig.Defaults.Settings.requestFeedback
+        let hasClientMessages = backend.messages.contains { message in
+            (message.response?.source ?? message.responses?.first?.source ?? .bot) == .client
+        }
+        return requestFeedback && hasClientMessages
+    }
+
+    /// The feedback sheet's close/back. Embedded dialog: closes the embedded chat (as the SDK's
+    /// presented panel does). Otherwise the SDK's own handling.
+    fileprivate func feedbackRequestedClose() {
+        if isEmbedded && isDialog {
+            onEmbeddedClose?()
+        } else {
+            closeConversation()
+        }
+    }
+
+    // MARK: - ChatViewControllerDelegate (nil = the SDK's default views)
+
+    func chatResponseView(backend: ChatBackend) -> ChatResponseView? {
+        return nil
+    }
+
+    func menuViewController(backend: ChatBackend) -> MenuViewController? {
+        return nil
+    }
+
+    func conversationFeedbackViewController(backend: ChatBackend) -> ConversationFeedbackViewController? {
+        let feedbackVC = ConversationFeedbackViewController(backend: backend, customConfig: customConfig)
+        feedbackVC.delegate = feedbackDelegate
+        return feedbackVC
+    }
+}
+
+/// Routes the feedback sheet's close to the panel (see `feedbackRequestedClose`).
+private final class RNBoostAIFeedbackDelegate: ConversationFeedbackDelegate {
+    private weak var panel: RNBoostAIChatViewController?
+
+    init(panel: RNBoostAIChatViewController) {
+        self.panel = panel
+    }
+
+    func hideFeedback() {
+        panel?.hideFeedback()
+    }
+
+    func closeConversation() {
+        panel?.feedbackRequestedClose()
+    }
+}
+
+/// Presenting panels and the `startPanelConversation` registry. Main queue only.
+enum RNBoostAIChatPanels {
+
+    private static let waitingPanels = NSHashTable<RNBoostAIChatViewController>.weakObjects()
+
+    static func addWaiting(_ panel: RNBoostAIChatViewController) {
+        waitingPanels.add(panel)
+    }
+
+    /// Start the conversation in ONE waiting panel — the one on screen if there are several — and
+    /// release the others: they observe the same `ChatBackend` and show that conversation, so
+    /// starting each would send duplicate STARTs. Same rule as the Android wrapper. Returns whether
+    /// a panel was started.
+    @discardableResult
+    static func startWaitingPanels(userToken: String?, customPayload: AnyCodable?) -> Bool {
+        let panels = waitingPanels.allObjects.filter { $0.isWaitingForStart }
+        waitingPanels.removeAllObjects()
+        guard let panel = panels.last(where: { $0.viewIfLoaded?.window != nil }) ?? panels.last else {
+            return false
+        }
+        panel.start(userToken: userToken, customPayload: customPayload)
+        return true
+    }
+
+    /// Present a chat panel in a navigation controller (header with title, filter, menu) and
+    /// publish `chatPanelOpened` once it is on screen, like the SDK's floating avatar.
+    @discardableResult
+    static func present(from presenter: UIViewController,
+                        customConfig: ChatConfig?,
+                        isDialog: Bool,
+                        startConversationOnLoad: Bool,
+                        presentationStyle: UIModalPresentationStyle) -> UIViewController {
+        let chatVC = RNBoostAIChatViewController(customConfig: customConfig,
+                                                 isEmbedded: false,
+                                                 isDialog: isDialog,
+                                                 startConversationOnLoad: startConversationOnLoad)
+        let navVC = UINavigationController(rootViewController: chatVC)
+        navVC.modalPresentationStyle = presentationStyle
+        presenter.present(navVC, animated: true) {
+            BoostUIEvents.shared.publishEvent(event: .chatPanelOpened)
+        }
+        return navVC
+    }
+
+    /// The top-most view controller of `window` (the root may already be presenting something).
+    static func topViewController(of window: UIWindow?) -> UIViewController? {
+        guard var top = window?.rootViewController else { return nil }
+        while let presented = top.presentedViewController, !presented.isBeingDismissed {
+            top = presented
+        }
+        return top
+    }
+}

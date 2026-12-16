@@ -17,6 +17,7 @@ class RNBoostAIModule: RCTEventEmitter {
     static let eventBackendEvent = "BoostAI:onBackendEvent"
     static let eventError = "BoostAI:onError"
     static let eventUIEvent = "BoostAI:onUIEvent"
+    static let eventUrlIntercepted = "BoostAI:onUrlIntercepted"
 
     override static func requiresMainQueueSetup() -> Bool {
         return true
@@ -29,7 +30,25 @@ class RNBoostAIModule: RCTEventEmitter {
             RNBoostAIModule.eventBackendEvent,
             RNBoostAIModule.eventError,
             RNBoostAIModule.eventUIEvent,
+            RNBoostAIModule.eventUrlIntercepted,
         ]
+    }
+
+    /// Set by the React Native instance (bridgeless) when the module is created: the element
+    /// renderer creates its Fabric surfaces with it.
+    @objc
+    func setSurfacePresenter(_ surfacePresenter: RCTSurfacePresenterStub?) {
+        RNBoostAIElementRenderer.shared.surfacePresenter = surfacePresenter
+    }
+
+    /// The element renderer and URL handling are JS state: a reload clears them, unless the new
+    /// runtime already set its own.
+    override func invalidate() {
+        super.invalidate()
+        DispatchQueue.main.async {
+            RNBoostAIElementRenderer.shared.clearIfOwned(by: self)
+            RNBoostAIUrlHandler.shared.resetIfOwned(by: self)
+        }
     }
 
     /// Custom config set from JS via `setCustomConfig`. iOS applies custom config per-view
@@ -50,12 +69,21 @@ class RNBoostAIModule: RCTEventEmitter {
     // come and go (via the inherited `addListener`/`removeListeners` exports), and stopObserving
     // again from `invalidate` on reload. SDK observers are only registered while JS is listening.
 
+    /// Whether JS listens (main queue only). URL interception events are sent only then.
+    private var hasListeners = false
+
     override func startObserving() {
-        DispatchQueue.main.async { self.registerObservers() }
+        DispatchQueue.main.async {
+            self.hasListeners = true
+            self.registerObservers()
+        }
     }
 
     override func stopObserving() {
-        DispatchQueue.main.async { self.cancelObservers() }
+        DispatchQueue.main.async {
+            self.hasListeners = false
+            self.cancelObservers()
+        }
     }
 
     private func registerObservers() {
@@ -253,6 +281,29 @@ class RNBoostAIModule: RCTEventEmitter {
     /// names of fonts the app bundles (`UIAppFonts`), resolved by `RNBoostAIConfigConverter`.
     @objc
     func registerFont(_ name: String, resourceId: NSNumber) {
+    }
+
+    /// `BoostAI.registerFont(name, { ios })`: `name` in `chatPanel.styling.fonts` resolves to the
+    /// PostScript name `fontName`. Applies to configs set from now on (like Android).
+    @objc
+    func registerFontName(_ name: String, fontName: String) {
+        DispatchQueue.main.async { RNBoostAIConfigConverter.registerFontAlias(name, fontName: fontName) }
+    }
+
+    /// `BoostAI.setElementRenderer` / `clearElementRenderer` (null).
+    @objc
+    func setElementRenderer(_ config: [String: Any]?) {
+        DispatchQueue.main.async {
+            guard let dict = config else {
+                RNBoostAIElementRenderer.shared.set(nil, owner: self)
+                return
+            }
+            guard let parsed = RNBoostAIElementRendererConfig(dictionary: dict) else {
+                NSLog("[BoostAI] setElementRenderer: no componentName, ignoring %@", String(describing: dict))
+                return
+            }
+            RNBoostAIElementRenderer.shared.set(parsed, owner: self)
+        }
     }
 
     // MARK: - Backend properties
@@ -785,8 +836,10 @@ class RNBoostAIModule: RCTEventEmitter {
 
     // MARK: - UI
 
+    /// `options`: `isDialog` (default true: full screen with close and minimize; false: a sheet the
+    /// user swipes down to close, without close/minimize) and `startConversationOnLoad` (default true).
     @objc
-    func openChatModal(_ customConfig: [String: Any]?) {
+    func openChatModal(_ customConfig: [String: Any]?, options: [String: Any]?) {
         DispatchQueue.main.async {
             // Prefer a per-call config, otherwise the global one set via setCustomConfig.
             var config = RNBoostAIModule.sharedCustomConfig
@@ -809,14 +862,37 @@ class RNBoostAIModule: RCTEventEmitter {
                 return
             }
 
-            let chatVC = ChatViewController(backend: ChatBackend.shared, customConfig: config)
-            let navVC = UINavigationController(rootViewController: chatVC)
-            navVC.modalPresentationStyle = .fullScreen
+            let isDialog = options?["isDialog"] as? Bool ?? true
+            // A presented ChatViewController publishes no chatPanelOpened itself; present() does,
+            // once the panel is on screen.
+            RNBoostAIChatPanels.present(from: presenter,
+                                        customConfig: config,
+                                        isDialog: isDialog,
+                                        startConversationOnLoad: options?["startConversationOnLoad"] as? Bool ?? true,
+                                        presentationStyle: isDialog ? .fullScreen : .pageSheet)
+        }
+    }
 
-            // Unlike the floating avatar, ChatViewController does not publish chatPanelOpened when
-            // presented by the host, so publish it once the panel is actually on screen.
-            presenter.present(navVC, animated: true) {
-                BoostUIEvents.shared.publishEvent(event: .chatPanelOpened)
+    /// Start the conversation in open panels waiting for it (`startConversationOnLoad: false`),
+    /// with the given user token / custom payload. No-op when none is waiting.
+    @objc
+    func startPanelConversation(_ options: [String: Any]?) {
+        DispatchQueue.main.async {
+            let userToken = options?["userToken"] as? String
+            let customPayload = RNBoostAIModule.anyCodable(options?["customPayload"])
+            RNBoostAIChatPanels.startWaitingPanels(userToken: userToken, customPayload: customPayload)
+        }
+    }
+
+    /// `BoostAI.setUrlHandling`; null restores the SDK default (in-app browser, nothing intercepted).
+    @objc
+    func setUrlHandling(_ config: [String: Any]?) {
+        DispatchQueue.main.async {
+            let handler = RNBoostAIUrlHandler.shared
+            handler.set(config.map { RNBoostAIUrlHandlingConfig(dictionary: $0) }, owner: self)
+            handler.onIntercept = { [weak self] url in
+                guard let self = self, self.hasListeners else { return }
+                self.sendEvent(withName: RNBoostAIModule.eventUrlIntercepted, body: ["url": url])
             }
         }
     }

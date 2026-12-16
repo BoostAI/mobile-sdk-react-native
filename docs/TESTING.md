@@ -46,7 +46,7 @@ Files:
 
 ## 2. Native converter unit tests
 
-Android: wired and passing (77 tests, 1 `@Ignore`d known bug), see below.
+Android: wired and passing (103 tests), see below.
 iOS: wired and passing, see below and `ios-tests/README.md`.
 
 ### Android — JVM JUnit (`android/src/test/java/...`)
@@ -67,10 +67,12 @@ The project name `:boostai_mobile-sdk-react-native` comes from RN autolinking
 |---|---|---|
 | `testutil/BridgeFixtures.kt` | — | `Arguments` + `android.util.Log` stubs, `jsMap()/jsArray()`, `toPlain()`, `keyPaths()` |
 | `converters/ColorConverterTest.kt` | JVM | CSS-order `#RRGGBB`/`#RRGGBBAA` (+ `#RGB`/`#RGBA`) on input and read-back; invalid → null + warning |
-| `converters/ConfigConverterTest.kt` | JVM | customer regression (`filterValues` + `startLanguage` → SDK `ChatConfig`), lossless round-trip of every `ChatPanel` key incl. filter options and messages, getConfig→setCustomConfig equality on SDK objects, explicit nulls, customPayload integers, invalid colours dropped with a warning, camelCase output |
-| `converters/MessageConverterTest.kt` | JVM | enum strings incl. `'unknown'`, camelCase keys, absent keys for null optionals, numbers, ISO-8601 UTC `dateCreated` with millis + `Z`, smartReplies shape, JSON payloads |
+| `converters/ConfigConverterTest.kt` | JVM | customer regression (`filterValues` + `startLanguage` → SDK `ChatConfig`), lossless round-trip of every `ChatPanel` key incl. filter options and messages, getConfig→setCustomConfig equality on SDK objects, explicit nulls, customPayload integers, invalid colours dropped with a warning, camelCase output, `registerFontName` (found → usable from `styling.fonts`; not found → warning, previous font kept) |
+| `converters/MessageConverterTest.kt` | JVM | enum strings incl. `'unknown'`, camelCase keys, absent keys for null optionals, numbers, ISO-8601 UTC `dateCreated` with millis + `Z`, smartReplies shape, JSON payloads, element renderer props (`element` identical to its `APIMessage` shape, `responseId` explicit null, `isClient`) |
 | `converters/JsonConverterTest.kt` | JVM | JS → JSON (`5` and `12345678901` stay integers, fractions stay doubles), JSON → JS via Long/Double (never strings), `putAny` UI-event details |
 | `BoostAIModuleEventsTest.kt` | Robolectric | event names, UI events (camelCase names, JSON-shaped detail, unregistered on `invalidate`), backend events, `onError` (`code: "BACKEND_ERROR"`, `body`) |
+| `elements/ElementRendererTest.kt` | JVM | `setElementRenderer` config parsing (`elementTypes` default `['json']`, explicit `[]` matches nothing, no `componentName` → rejected), matching (`jsonTypes` filters on a string `payload.json.type`, never affects other types), registry clear / reload ownership, delegate returns null (SDK rendering) for non-matching elements and when cleared |
+| `panels/UrlHandlingTest.kt` | JVM | `setUrlHandling` parsing, intercept patterns matched anywhere in the URL (JS `RegExp.test`), intercepted URL reported once and not opened, `null`/no patterns → everything opens, invalid pattern skipped with a warning, listener ownership |
 | `BoostAIModuleConfigTest.kt` | Robolectric | filterValues precedence (explicit JS wins, `setFilterValues(null)` → config, `setCustomConfig` only applies changed config values, `start({filterValues})`), headless `start()`/`resume()` language fallback to `startLanguage` |
 
 Wiring (`android/build.gradle`): `testOptions.unitTests { includeAndroidResources = false;
@@ -172,7 +174,7 @@ Legend: **J** = JS unit, **N** = native unit (A = Android, I = iOS), **D** = on-
 
 | Rule | J | N | D | M | Expected (both platforms) |
 |---|---|---|---|---|---|
-| Event names | ✔ | | 39–42 | | Exactly `BoostAI:onMessageReceived`, `:onConfigReceived`, `:onBackendEvent`, `:onError`, `:onUIEvent` |
+| Event names | ✔ | I | 39–42 | | Exactly `BoostAI:onMessageReceived`, `:onConfigReceived`, `:onBackendEvent`, `:onError`, `:onUIEvent`, `:onUrlIntercepted` (iOS `supportedEvents` pinned in XCTest) |
 | UI event names camelCase | | A/I | 39 | ✔ | `chatPanelOpened`, `filterValuesChanged`, … (= `BoostAIEvent` in `src/types/Events.ts`) |
 | UI/backend event `detail` | ✔ | A/I | | ✔ | JSON-compatible value passed through as-is (`string[]` for `filterValuesChanged`, URL string for `externalLinkClicked`, object for backend events) — never `String(describing:)`/`toString()` |
 | Output keys camelCase | | A/I | 02, 06 | | No dotted (`close.window`) or snake_case keys in any config/message output (free-form `customPayload`/`json` excepted) |
@@ -201,6 +203,8 @@ Legend: **J** = JS unit, **N** = native unit (A = Android, I = iOS), **D** = on-
 | `getConversationId()` | ✔ | | 08, 23 | | Equals `start().conversation.id`; `null` after `resetConversation()` |
 | `setCertificatePinningEnabled(b)` | ✔ | | 34 | | No throw |
 | `registerFont(name, resId)` | ✔ | | | ✔ | Android: font usable from `styling.fonts`; iOS: documented no-op (iOS `styling.fonts` are PostScript names, decoded + read back in XCTest `RNBoostAIConfigConverterTests`) |
+| `registerFontName(name, fontName)` (JS `registerFont` with a string / `FontSource`) | | A/I | | ✔ | Android: `res/font/<fontName>` of the app registered under `name` (same registry as the resource-ID form); unknown name → `Log.w` (`BoostAIConfigConverter`) and ignored. Verified on device: not-found warning for both string and `{android}` forms (the example app has no `res/font`, so the found path is JVM-tested only). iOS: `name` → PostScript `fontName`; `styling.fonts` values resolve registered names first, then as PostScript names; applies to configs set afterwards (XCTest `RNBoostAIPanelFeaturesTests`) |
+| `setElementRenderer(config\|null)` | ✔ | A | | ✔ | Android: matching elements render as a Fabric surface of `componentName` (props `{element, responseId, isClient}`) inline in every panel — embedded `BoostAIChatView`, `openChatModal`, avatar-opened chat; full message width, content height; SDK feedback thumbs kept under a custom last element; `null` → new elements render by default. Verified on Pixel 6: modal, embedded, avatar, rotation (re-rendered, no crash), button in the component calling `sendMessage`, surfaces unmounted on close (mount/unmount counts equal). iOS: `chatResponseViewDataSource` of every wrapper panel returns an `RCTSurfaceHostingView` running a Fabric surface (presenter read from the app's root surface; legacy interop modules never get `setSurfacePresenter:`), width = `messageMaxWidthMultiplier` of the response view, height measured after each mount; `responseId`/`isClient` are `null` (the iOS SDK doesn't pass them). Verified on iPhone 17e sim: modal, embedded, avatar-opened chat, button in the component calling `sendMessage`, `jsonTypes` mismatch → SDK carousel; matching/parsing in XCTest |
 | `setCustomPayload(obj\|null)` | ✔ | A/I (JSON) | 34 | | Nested objects/arrays/numbers preserved; `null` clears |
 | `setFilterValues(arr\|null)` | ✔ | | 35, 38 | ✔ | Array overrides config filter values; `null` clears → config values apply again; `[]` is kept as empty (not `null`) |
 | `setReference(s)` | ✔ | | 34 | | No throw |
@@ -231,7 +235,9 @@ Legend: **J** = JS unit, **N** = native unit (A = Android, I = iOS), **D** = on-
 | `sendFiles(files, msg\|null)` | ✔ | I | | ✔ | Upload to `fileUploadServiceEndpointUrl`, then post FILES. Codes `FILE_ERROR` / `FILE_UPLOAD_ERROR` / `FILE_SEND_ERROR` on both. iOS uploads in the wrapper (mirror of SDK 1.3.5 `uploadFilesToAPI`); multipart body, name/MIME derivation and FILE_ERROR paths covered by XCTest `RNBoostAIFileUploadTests`. sdk.boost.ai answers FILES with "Not in an entity event" outside a file-request flow (`FILE_SEND_ERROR`) |
 | `downloadConversation(t\|null)` | ✔ | | 30 | | Resolves `{download: string}` |
 | `getMessages()` | ✔ | | 29 | | Array of the conversation's messages, same element shape on both |
-| `openChatModal(cfg\|null)` | ✔ | | 38 | ✔ | Opens native chat with the given config, else the `setCustomConfig` one; closing it must not close the host screen |
+| `openChatModal(cfg\|null, options\|null)` | ✔ | | 38 | ✔ | Opens native chat with the given config, else the `setCustomConfig` one; closing it must not close the host screen. Android: `isDialog: false` → no close/minimize buttons; `startConversationOnLoad: false` → waits for `startPanelConversation` (also after rotation). iOS: `isDialog` (default true) → full screen with close + minimize; `false` → page sheet without them (swipe down closes, `chatPanelClosed`); `startConversationOnLoad: false` verified with `userToken` |
+| `startPanelConversation(opts\|null)` | ✔ | | | ✔ | Android: starts the waiting panel (resumed one first) via the SDK's `ChatViewFragment.start(userToken, customPayload)`; other waiting panels are released without a second START; none waiting → logged no-op. Verified: embedded (0 messages until called, then welcome) and modal with `userToken` (secure-chat banner shown). iOS: calls the SDK's `ChatViewController.start(userToken:customPayload:)` on **every** waiting panel (normally one); wire-verified `RESUME` with `user_token` + `custom_payload`, a second call sends nothing; embedded, modal and avatar verified |
+| `setUrlHandling(cfg\|null)` | ✔ | A | | ✔ | Android: link matching any `interceptPatterns` is not opened and `BoostAI:onUrlIntercepted {url}` fires; `null` → SDK default. SDK 1.3.2 always opens links with `ACTION_VIEW` (system handler), so `openInSystemBrowser` changes nothing; carousel / generic-card buttons bypass the SDK's URL delegate and cannot be intercepted. iOS: `urlHandlingDelegate` of every wrapper panel decides at tap time (so it also applies to messages already shown; carousel/card buttons go through it too); `openInSystemBrowser` → Safari (verified), else in-app `SFSafariViewController`; patterns via `NSRegularExpression.firstMatch` (XCTest) |
 | `addListener` / `removeListeners` | ✔ | | 39–42 | | Present (required by `NativeEventEmitter`); no warnings |
 
 ### Events
@@ -242,18 +248,21 @@ Legend: **J** = JS unit, **N** = native unit (A = Android, I = iOS), **D** = on-
 | `BoostAI:onConfigReceived` `{config}` | ✔ | A/I (converter) | 41 | | Fires when the config is fetched from the network (first `initialize`, VAN switch); not when `initialize` returns the cached config. Same converter as `getConfig` |
 | `BoostAI:onBackendEvent` `{type, detail?}` | ✔ | | 42 | ✔ | `detail` forwarded as JSON (Android was dropping it before June) |
 | `BoostAI:onError` `{error, code?, body?}` | ✔ | | 33, 42 | | See rule above |
+| `BoostAI:onUrlIntercepted` `{url}` | ✔ | A/I | | ✔ | Android: once per intercepted tap (verified: `https://vg.no/` in a text message, browser not opened). iOS: same, verified in modal and avatar-opened chat |
 | `BoostAI:onUIEvent` `{event, detail?}` | ✔ | | 38, 39 | ✔ | Fires on chat open/close and UI actions on both. SDK-inherent: when a chat panel opens on an existing conversation, Android also fires `conversationIdChanged` + `conversationReferenceChanged` (its panel doesn't seed the id from the backend); iOS doesn't |
 
 ### Views
 
 | Item | J | D | M | Expected |
 |---|---|---|---|---|
-| `BoostAIChatView` prop `isDialog` | ✔ | | ✔ | Android: dialog chrome; iOS: no equivalent (documented) |
+| `BoostAIChatView` prop `isDialog` | ✔ | | ✔ | Android: dialog chrome. iOS: close + minimize in the header (minimize hidden by `hideMinimizeButton`), also when toggled at runtime; close → feedback prompt when requested, then the embedded chat is removed + `chatPanelClosed`; minimize → removed + `chatPanelMinimized`; host screen never dismissed |
+| `BoostAIChatView` prop `showHeader` (default true) | ✔ | | ✔ | Android: own toolbar filled by the SDK fragment's options menu (title, filter picker, menu, minimize/close with `isDialog`), styled like `ChatViewActivity`; filter pick → `filterValuesChanged` + header shows the filter; minimize → view closed + `chatPanelMinimized`; close → SDK feedback prompt when requested, then view closed + `chatPanelClosed`; host activity never finished; `false` hides it (also at runtime). iOS: the embedded chat sits in a `UINavigationController` (child VC), so the SDK's own header works: filter pick → `filterValuesChanged` + next request carries the new `filter_values` (wire-verified); `false` hides the bar; inside an RN `<Modal>` the SDK no longer shows close/minimize that would dismiss the host |
+| `BoostAIChatView` / `BoostAIAvatarView` prop `startConversationOnLoad` (default true) | ✔ | | ✔ | Android: `false` → panel replays existing messages only and waits for `startPanelConversation`. iOS: `false` → empty, input blocked until `startPanelConversation` (verified embedded + avatar); read when the chat is created |
 | `BoostAIChatView` `customConfig` prop | ✔ | | | Deprecated, never reaches native — use `setCustomConfig` |
 | Command `close` | ✔ | 44 | ✔ | Closes the chat only; **must not finish the host Activity / dismiss the RN view controller** |
 | Commands `showSettings` / `hideSettings` | ✔ | | ✔ | Open/close the menu |
 | Commands `showFeedback` / `hideFeedback` | ✔ | | ✔ | Open/close conversation feedback (iOS `hideFeedback` → `hideMenu`) |
-| `BoostAIAvatarView` prop `avatarImageResource` | ✔ | | ✔ | Android drawable/mipmap name; tap opens chat with the global config |
+| `BoostAIAvatarView` prop `avatarImageResource` | ✔ | | ✔ | Android drawable/mipmap name; tap opens chat with the global config. iOS: the SDK's `AgentAvatarView` with the wrapper's tap handling (SDK recognizer disabled): opens the wrapper's panel (element renderer, URL handling, `startConversationOnLoad`) with the config current at tap time; one tap → exactly one `chatPanelOpened` |
 | `BoostAIModalTouchable` | ✔ | | ✔ | Press → `onPress` then `openChatModal(customConfig ?? null)` |
 
 ### Known bugs pinned by `it.failing` (JS layer)

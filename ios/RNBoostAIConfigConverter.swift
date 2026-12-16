@@ -109,16 +109,29 @@ class RNBoostAIConfigConverter {
         ("menuItemFont", ChatConfig.Defaults.Styling.Fonts.menuItemFont, \.menuItemFont),
     ]
 
-    /// `styling.fonts` values are font PostScript names (e.g. `HelveticaNeue-Bold`). A name that
-    /// does not resolve to an installed font keeps the SDK default and logs a warning. Nil when no
-    /// font resolved.
-    static func fonts(from dict: [String: Any]) -> Fonts? {
+    /// Names registered with `BoostAI.registerFont(name, { ios })` → PostScript name. Main queue only.
+    private(set) static var fontAliases: [String: String] = [:]
+
+    static func registerFontAlias(_ name: String, fontName: String) {
+        fontAliases[name] = fontName
+    }
+
+    /// A registered font name resolves to its PostScript name; anything else is used as a
+    /// PostScript name directly.
+    static func resolveFontName(_ name: String, aliases: [String: String] = fontAliases) -> String {
+        return aliases[name] ?? name
+    }
+
+    /// `styling.fonts` values are names registered with `registerFont` or font PostScript names
+    /// (e.g. `HelveticaNeue-Bold`). A name that does not resolve to an installed font keeps the SDK
+    /// default and logs a warning. Nil when no font resolved.
+    static func fonts(from dict: [String: Any], aliases: [String: String] = fontAliases) -> Fonts? {
         var fonts = Fonts()
         var any = false
         for entry in fontDefaults {
             guard let value = dict[entry.key], !(value is NSNull) else { continue }
             guard let name = value as? String,
-                  let font = UIFont(name: name, size: entry.defaultFont.pointSize) else {
+                  let font = UIFont(name: resolveFontName(name, aliases: aliases), size: entry.defaultFont.pointSize) else {
                 NSLog("[BoostAI] Ignoring chatPanel.styling.fonts.%@ = %@: no installed font with that PostScript name; using the default font",
                       entry.key, String(describing: value))
                 continue

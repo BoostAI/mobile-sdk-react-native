@@ -108,7 +108,8 @@ class RNBoostAIMessageConverter {
         return dict
     }
 
-    private static func elementToDictionary(_ element: Element) -> [String: Any] {
+    /// Also the `element` prop of custom element renderers (`RNBoostAIElementRenderer`).
+    static func elementToDictionary(_ element: Element) -> [String: Any] {
         return [
             "type": element.type.rawValue,
             "payload": payloadToDictionary(element.payload)

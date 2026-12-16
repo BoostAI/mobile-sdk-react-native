@@ -76,7 +76,7 @@ final class RNBoostAIModuleHelpersTests: XCTestCase {
         let module = RNBoostAIModule()
         XCTAssertEqual(module.supportedEvents(), [
             "BoostAI:onMessageReceived", "BoostAI:onConfigReceived", "BoostAI:onBackendEvent",
-            "BoostAI:onError", "BoostAI:onUIEvent",
+            "BoostAI:onError", "BoostAI:onUIEvent", "BoostAI:onUrlIntercepted",
         ])
     }
 

@@ -38,6 +38,10 @@ RCT_EXTERN_METHOD(setCertificatePinningEnabled:(BOOL)enabled)
 
 RCT_EXTERN_METHOD(registerFont:(NSString *)name resourceId:(NSNumber *)resourceId)
 
+RCT_EXTERN_METHOD(registerFontName:(NSString *)name fontName:(NSString *)fontName)
+
+RCT_EXTERN_METHOD(setElementRenderer:(NSDictionary *)config)
+
 // Backend properties
 RCT_EXTERN_METHOD(setCustomPayload:(NSDictionary *)payload)
 RCT_EXTERN_METHOD(setFilterValues:(NSArray *)values)
@@ -148,12 +152,19 @@ RCT_EXTERN_METHOD(getMessages:(RCTPromiseResolveBlock)resolve
                   reject:(RCTPromiseRejectBlock)reject)
 
 // UI
-RCT_EXTERN_METHOD(openChatModal:(NSDictionary *)customConfig)
+RCT_EXTERN_METHOD(openChatModal:(NSDictionary *)customConfig options:(NSDictionary *)options)
+
+RCT_EXTERN_METHOD(startPanelConversation:(NSDictionary *)options)
+
+RCT_EXTERN_METHOD(setUrlHandling:(NSDictionary *)config)
 
 @end
 
 // View Managers
 @interface RCT_EXTERN_MODULE(BoostAIChatViewManager, RCTViewManager)
+RCT_EXPORT_VIEW_PROPERTY(isDialog, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(showHeader, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(startConversationOnLoad, BOOL)
 RCT_EXTERN_METHOD(close:(nonnull NSNumber *)reactTag)
 RCT_EXTERN_METHOD(showSettings:(nonnull NSNumber *)reactTag)
 RCT_EXTERN_METHOD(hideSettings:(nonnull NSNumber *)reactTag)
@@ -162,4 +173,5 @@ RCT_EXTERN_METHOD(hideFeedback:(nonnull NSNumber *)reactTag)
 @end
 
 @interface RCT_EXTERN_MODULE(BoostAIAvatarViewManager, RCTViewManager)
+RCT_EXPORT_VIEW_PROPERTY(startConversationOnLoad, BOOL)
 @end
