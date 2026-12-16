@@ -122,6 +122,13 @@ internal object ChatActivityHooks : Application.ActivityLifecycleCallbacks, Boos
         launches.launched(launchToken, SystemClock.uptimeMillis())
     }
 
+    /**
+     * Whether a chat activity is resumed (on screen in front). An embedded chat closed meanwhile
+     * leaves polling to it, see [EmbeddedPanelPolling].
+     */
+    val isChatActivityResumed: Boolean
+        get() = resumedChat?.get() != null
+
     /** Whether the chat launched with [launchToken] is opening or open (not finishing). */
     fun isChatOpen(launchToken: String): Boolean = launches.isOpen(launchToken, SystemClock.uptimeMillis())
 

@@ -19,7 +19,9 @@ import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
 import com.boostai.reactnative.elements.ElementRendererDelegate
 import com.boostai.reactnative.panels.ChatActivityHooks
+import com.boostai.reactnative.panels.EmbeddedPanelPolling
 import com.boostai.reactnative.panels.PanelStarts
+import com.boostai.reactnative.panels.SettingsMenuState
 import com.boostai.reactnative.panels.UrlHandlingDelegate
 import com.facebook.react.uimanager.ThemedReactContext
 import no.boostai.sdk.ChatBackend.ChatBackend
@@ -79,33 +81,34 @@ class BoostAIChatView(context: ThemedReactContext) : FragmentHostLayout(context)
 
     override fun onFragmentRemoved(removed: Fragment) {
         (removed as? RNChatViewFragment)?.host = null
-        // The removed fragment's onPause suspended polling globally. If another embedded chat is
-        // still on screen, it is the one the user sees: let polling continue for it.
-        if (liveViews.any { it !== this && it.chatFragment?.isResumed == true }) {
-            ChatBackend.allowPolling()
-            if (ChatBackend.isInHumanChat) ChatBackend.startPolling()
-        }
+        // The removed fragment's onPause suspended polling globally; hand it back to a chat that
+        // is still on screen
+        EmbeddedPanelPolling.onRemoved(anotherChatResumed())
     }
+
+    /** Whether another wrapper chat panel is resumed, see [EmbeddedPanelPolling]. */
+    private fun anotherChatResumed(): Boolean = EmbeddedPanelPolling.anotherChatResumed(
+        liveViews.filter { it !== this }.map { it.chatFragment },
+        ChatActivityHooks.isChatActivityResumed
+    )
 
     // ==================== Commands ====================
 
     /**
      * Close the embedded chat: remove the chat fragment from this view (the host activity keeps
      * running) and publish [event] (`chatPanelClosed`, or `chatPanelMinimized` from the header's
-     * minimize button). Close stops human-chat polling; minimize keeps it running, so agent
-     * messages keep arriving (same as iOS). The view stays mounted but empty; unmount it (or
-     * mount a new one) to show the chat again.
+     * minimize button). Close suspends human-chat polling unless another chat panel is still on
+     * screen; minimize keeps it running, so agent messages keep arriving (same as iOS, see
+     * [EmbeddedPanelPolling]). The view stays mounted but empty; unmount it (or mount a new one)
+     * to show the chat again.
      */
     fun close(event: BoostUIEvents.Event = BoostUIEvents.Event.chatPanelClosed) {
         if (fragment == null) return
         removeFragment()
-        if (event == BoostUIEvents.Event.chatPanelMinimized) {
-            // The removed fragment's onPause suspended polling
-            ChatBackend.allowPolling()
-            if (ChatBackend.isInHumanChat) ChatBackend.startPolling()
-        } else {
-            ChatBackend.suspendPolling()
-        }
+        EmbeddedPanelPolling.onClosed(
+            minimized = event == BoostUIEvents.Event.chatPanelMinimized,
+            anotherChatResumed = anotherChatResumed()
+        )
         ChatActivityHooks.publishEmbeddedPanelEvent(event)
     }
 
@@ -131,7 +134,7 @@ class BoostAIChatView(context: ThemedReactContext) : FragmentHostLayout(context)
     }
 
     private companion object {
-        /** Mounted chat views, so a removed fragment can hand polling back to a visible one. */
+        /** Mounted chat views, so a removed or closed chat can leave polling to a visible one. */
         val liveViews: MutableSet<BoostAIChatView> =
             Collections.newSetFromMap(WeakHashMap<BoostAIChatView, Boolean>())
     }
@@ -153,6 +156,8 @@ class BoostAIChatView(context: ThemedReactContext) : FragmentHostLayout(context)
  *   and its URL handling delegate applies `BoostAI.setUrlHandling`.
  * - With [startConversationOnLoad] false the panel waits for `BoostAI.startPanelConversation`,
  *   with its input blocked.
+ * - [showMenu] does not stack a second settings menu, and [hideMenu] publishes `menuClosed` only
+ *   for an open menu ([SettingsMenuState]), as on iOS.
  * - A copy re-created by FragmentManager from saved state (activity or process recreation) has no
  *   [host]: React Native rebuilds its views and a fresh fragment from JS, so the restored copy is
  *   given no view and removed immediately. Otherwise it would run a hidden second chat (starting a
@@ -174,6 +179,8 @@ class RNChatViewFragment : ChatViewFragment() {
 
     /** Set while the SDK fills [header]'s menu, see [onCreateOptionsMenu]. */
     private var fillingHeader = false
+
+    private val settingsMenu = SettingsMenuState()
 
     /** Filter changes made in another panel change the filter shown here too. */
     private val filterObserver = object : BoostUIEvents.Observer {
@@ -344,6 +351,12 @@ class RNChatViewFragment : ChatViewFragment() {
         val host = host ?: return
         host.post { host.close() }
     }
+
+    /** Opens the settings menu unless it is open already, see [SettingsMenuState]. */
+    override fun showMenu() = settingsMenu.show { super.showMenu() }
+
+    /** Closes the settings menu (publishing `menuClosed`) only while it is open. */
+    override fun hideMenu() = settingsMenu.hide { super.hideMenu() }
 
     private fun actionBarHeight(context: android.content.Context): Int {
         val value = TypedValue()

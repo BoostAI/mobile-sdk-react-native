@@ -8,6 +8,8 @@
 //   - after the SDK's own close nothing more is published; after its minimize nothing is published
 //     and polling is allowed again (restarted in human chat) once the pause is done — as on iOS;
 //   - a close/minimize published by an embedded BoostAIChatView is not taken for the chat activity's;
+//   - isChatActivityResumed is true from the chat activity's resume to its pause (an embedded close then
+//     leaves polling to it, see EmbeddedPanelPollingTest);
 //   - recreation (rotation) publishes nothing;
 //   - a chat launched with a token counts as open from the launch until it finishes (avatar
 //     double-tap guard); a launch whose activity never appears stops counting after the timeout;
@@ -140,6 +142,17 @@ class ChatActivityHooksTest {
         ChatActivityHooks.onActivityPaused(chat)
         idleMainLooper()
         assertEquals(listOf(BoostUIEvents.Event.chatPanelClosed, BoostUIEvents.Event.chatPanelClosed), published)
+    }
+
+    @Test
+    fun chatActivityResumed_whileResumedOnly() {
+        val chat = chatActivity()
+        ChatActivityHooks.onActivityResumed(chat)
+        assertTrue(ChatActivityHooks.isChatActivityResumed)
+        ChatActivityHooks.onActivityPaused(chat)
+        assertFalse(ChatActivityHooks.isChatActivityResumed)
+        ChatActivityHooks.onActivityDestroyed(chat)
+        idleMainLooper()
     }
 
     @Test
