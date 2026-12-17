@@ -1,12 +1,7 @@
 /**
- * ESLint 9 flat config. `@react-native/eslint-config` 0.83 only ships the legacy (eslintrc) format,
- * so it is loaded through FlatCompat (same setup as the library in the repository root).
+ * ESLint 9 flat config, using the flat export of `@react-native/eslint-config` (same setup as the
+ * library in the repository root).
  */
-const { FlatCompat } = require('@eslint/eslintrc');
+const reactNativeConfig = require('@react-native/eslint-config/flat');
 
-const compat = new FlatCompat({ baseDirectory: __dirname });
-
-module.exports = [
-  { ignores: ['android/', 'ios/', 'vendor/'] },
-  ...compat.extends('@react-native'),
-];
+module.exports = [{ ignores: ['android/', 'ios/', 'vendor/'] }, ...reactNativeConfig];

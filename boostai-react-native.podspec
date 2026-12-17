@@ -25,5 +25,8 @@ Pod::Spec.new do |s|
   s.test_spec 'Tests' do |t|
     t.source_files = 'ios-tests/**/*.swift'
     t.frameworks = 'XCTest'
+    # The test bundle has no app host. React Native's prebuilt React.framework (the default from RN
+    # 0.89) links hermesvm.framework, which is only embedded in the bundle when it is a dependency.
+    t.dependency 'hermes-engine'
   end
 end

@@ -43,20 +43,5 @@ target 'RNBoostAIExample' do
       :mac_catalyst_enabled => false,
       # :ccache_enabled => true
     )
-
-    # Workaround: the `fmt` (11.0.2) pinned by this RN version fails to compile under Xcode 26's newer
-    # Apple Clang — its own format-inl.h calls `consteval` format-string constructors that the new
-    # compiler rejects. `fmt/base.h` redefines FMT_USE_CONSTEVAL unconditionally (no #ifndef guard), so
-    # a -D define can't override it; patch the header to force consteval off (falls back to constexpr).
-    # (Not our code — a transitive dependency / toolchain incompatibility.)
-    fmt_base = File.join(installer.sandbox.root, 'fmt', 'include', 'fmt', 'base.h')
-    if File.exist?(fmt_base)
-      text = File.read(fmt_base)
-      patched = text.gsub(/define\s+FMT_USE_CONSTEVAL\s+1/, "define FMT_USE_CONSTEVAL 0")
-      if patched != text
-        File.write(fmt_base, patched)
-        Pod::UI.puts "[BoostAI] Patched fmt/base.h to disable consteval (Xcode 26 compat)".green
-      end
-    end
   end
 end

@@ -40,8 +40,18 @@ const VALID_FEEDBACK_CODES = new Set(Object.values(FEEDBACK_VALUE_CODES));
 // Use TurboModule directly
 const BoostAIModuleNative = NativeBoostAI;
 
+/** Payload of each native event, so `addListener` checks the listener's parameter type. */
+type BoostAIEventMap = {
+  'BoostAI:onMessageReceived': [MessageReceivedEvent];
+  'BoostAI:onConfigReceived': [ConfigReceivedEvent];
+  'BoostAI:onBackendEvent': [BackendEvent];
+  'BoostAI:onError': [ErrorEvent];
+  'BoostAI:onUIEvent': [UIEvent];
+  'BoostAI:onUrlIntercepted': [UrlInterceptedEvent];
+};
+
 // Event emitter for native events
-const eventEmitter = new NativeEventEmitter(BoostAIModuleNative as any);
+const eventEmitter = new NativeEventEmitter<BoostAIEventMap>(BoostAIModuleNative as any);
 
 type ArgKind = 'string' | 'string?' | 'number' | 'boolean' | 'object?' | 'stringArray?';
 
@@ -348,11 +358,19 @@ class BoostAIModuleClass {
   }
 
   /**
-   * Delete conversation data
+   * Delete conversation data (see {@link setAllowDeleteConversation}).
+   * @returns Promise resolving to API message
+   */
+  deleteConversation(): Promise<APIMessage> {
+    return BoostAIModuleNative.deleteConversation();
+  }
+
+  /**
+   * Alias of {@link deleteConversation}, kept for compatibility; same behaviour.
    * @returns Promise resolving to API message
    */
   delete(): Promise<APIMessage> {
-    return BoostAIModuleNative.delete();
+    return BoostAIModuleNative.deleteConversation();
   }
 
   /**

@@ -13,9 +13,9 @@ Tabs:
 
 ## Prerequisites
 
-- Node ≥ 20
+- Node 22.13+ or 24.3+ (React Native 0.89)
 - **iOS:** Xcode 26, CocoaPods (`brew install cocoapods`), an Apple ID added in Xcode (Settings → Accounts)
-- **Android:** Android Studio / SDK 36, JDK 17+
+- **Android:** Android Studio / SDK 37 (platform + build-tools 37.0.0), JDK 17+
 
 ## Setup (from a fresh clone)
 
@@ -30,6 +30,11 @@ npm ci
 # 3. iOS only
 cd ios && pod install && cd ..
 ```
+
+The app uses React Native 0.89.1 and keeps CocoaPods (the template's Swift Package Manager setup is not
+used). `pod install` downloads React Native's prebuilt core and dependencies. If an iOS build fails after
+a React Native version change, clear that cache with `npm run ios:clear-prebuild-caches` and run
+`pod install` again.
 
 `npm ci` installs exactly what the lockfiles say and leaves them untouched. Use `npm install` only when you
 change dependencies.
@@ -79,8 +84,8 @@ npm run android
 Standalone, without Metro: `npx react-native run-android --mode release` (signed with the debug keystore,
 which is fine for testing).
 
-The app needs Kotlin ≥ 2.3.0, which `android/build.gradle` already sets (see "Android requirements" in the
-library README).
+The app needs Kotlin ≥ 2.3.0. React Native 0.89's Kotlin 2.3.21, which `android/build.gradle` uses, meets
+that (see "Android requirements" in the library README).
 
 ## Library development loop (native tests)
 

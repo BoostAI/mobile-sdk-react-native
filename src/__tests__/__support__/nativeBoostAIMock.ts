@@ -70,7 +70,7 @@ export function createNativeBoostAIMock(): NativeBoostAIMock {
     start: resolves(fixtureMessage),
     stop: resolves(fixtureMessage),
     resume: resolves(fixtureMessage),
-    delete: resolves(fixtureMessage),
+    deleteConversation: resolves(fixtureMessage),
     resetConversation: jest.fn(),
     // Messaging
     sendMessage: resolves(fixtureMessage),

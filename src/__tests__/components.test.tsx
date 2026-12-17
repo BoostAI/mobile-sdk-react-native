@@ -12,21 +12,39 @@ import { BoostAIModalTouchable } from '../BoostAIModalTouchable';
 import type { ChatConfig } from '../types';
 import { nativeBoostAI } from './__support__/nativeBoostAIMock';
 
+// Refs rendered by Test Renderer (RNTL 14) are not React Native host instances, so React Native's
+// findNodeHandle cannot resolve them to a view tag. Give every mounted host instance its own tag.
+jest.mock('react-native/Libraries/ReactNative/RendererProxy', () => {
+  const tags = new WeakMap<object, number>();
+  let lastTag = 0;
+  return {
+    ...jest.requireActual('react-native/Libraries/ReactNative/RendererProxy'),
+    findNodeHandle: (instance: object | null) => {
+      if (instance == null) {
+        return null;
+      }
+      if (!tags.has(instance)) {
+        tags.set(instance, ++lastTag);
+      }
+      return tags.get(instance);
+    },
+  };
+});
+
 /** Host elements rendered by mockNativeComponent carry the native view name as their type. */
-const hostOf = (name: string) =>
-  screen.UNSAFE_root.findAll((node: { type: unknown }) => node.type === name)[0];
+const hostOf = (name: string) => screen.container.queryAll((node) => node.type === name)[0];
 
 describe('BoostAIChatView', () => {
-  it('renders the BoostAIChatView native component with isDialog and style', () => {
-    render(<BoostAIChatView isDialog style={{ flex: 1 }} />);
+  it('renders the BoostAIChatView native component with isDialog and style', async () => {
+    await render(<BoostAIChatView isDialog style={{ flex: 1 }} />);
     const host = hostOf('BoostAIChatView');
     expect(host).toBeDefined();
     expect(host.props.isDialog).toBe(true);
     expect(host.props.style).toEqual({ flex: 1 });
   });
 
-  it('isDialog is undefined (native default) when not given', () => {
-    render(<BoostAIChatView />);
+  it('isDialog is undefined (native default) when not given', async () => {
+    await render(<BoostAIChatView />);
     expect(hostOf('BoostAIChatView').props.isDialog).toBeUndefined();
   });
 
@@ -38,31 +56,31 @@ describe('BoostAIChatView', () => {
     'hideFeedback',
   ];
 
-  it.each(commands)('ref.%s() dispatches the "%s" view command with no args', (command) => {
+  it.each(commands)('ref.%s() dispatches the "%s" view command with no args', async (command) => {
     const ref = createRef<BoostAIChatViewRef>();
-    render(<BoostAIChatView ref={ref} />);
+    await render(<BoostAIChatView ref={ref} />);
     ref.current![command]();
     const dispatch = UIManager.dispatchViewManagerCommand as jest.Mock;
     expect(dispatch).toHaveBeenCalledTimes(1);
     const [tag, name, args] = dispatch.mock.calls[0];
-    expect(typeof tag).toBe('number');
+    expect(Number.isInteger(tag)).toBe(true);
     expect(name).toBe(command);
     expect(args).toEqual([]);
   });
 
-  it('does not dispatch commands after unmount', () => {
+  it('does not dispatch commands after unmount', async () => {
     const ref = createRef<BoostAIChatViewRef>();
-    const { unmount } = render(<BoostAIChatView ref={ref} />);
+    const { unmount } = await render(<BoostAIChatView ref={ref} />);
     const handle = ref.current!;
-    unmount();
+    await unmount();
     handle.close();
     expect(UIManager.dispatchViewManagerCommand).not.toHaveBeenCalled();
   });
 });
 
 describe('BoostAIAvatarView', () => {
-  it('renders the BoostAIAvatarView native component with avatarImageResource', () => {
-    render(<BoostAIAvatarView avatarImageResource="my_avatar" style={{ width: 64, height: 64 }} />);
+  it('renders the BoostAIAvatarView native component with avatarImageResource', async () => {
+    await render(<BoostAIAvatarView avatarImageResource="my_avatar" style={{ width: 64, height: 64 }} />);
     const host = hostOf('BoostAIAvatarView');
     expect(host).toBeDefined();
     expect(host.props.avatarImageResource).toBe('my_avatar');
@@ -71,8 +89,8 @@ describe('BoostAIAvatarView', () => {
 });
 
 describe('BoostAIModalTouchable', () => {
-  it('renders its children', () => {
-    render(
+  it('renders its children', async () => {
+    await render(
       <BoostAIModalTouchable>
         <Text>Chat with us</Text>
       </BoostAIModalTouchable>
@@ -80,15 +98,15 @@ describe('BoostAIModalTouchable', () => {
     expect(screen.getByText('Chat with us')).toBeTruthy();
   });
 
-  it('calls onPress first, then openChatModal(customConfig)', () => {
+  it('calls onPress first, then openChatModal(customConfig)', async () => {
     const customConfig: ChatConfig = { chatPanel: { header: { title: 'Help' } } };
     const onPress = jest.fn();
-    render(
+    await render(
       <BoostAIModalTouchable customConfig={customConfig} onPress={onPress}>
         <Text>open</Text>
       </BoostAIModalTouchable>
     );
-    fireEvent.press(screen.getByText('open'));
+    await fireEvent.press(screen.getByText('open'));
     expect(onPress).toHaveBeenCalledTimes(1);
     expect(nativeBoostAI.openChatModal).toHaveBeenCalledWith(customConfig, null);
     expect(onPress.mock.invocationCallOrder[0]).toBeLessThan(
@@ -96,13 +114,13 @@ describe('BoostAIModalTouchable', () => {
     );
   });
 
-  it('opens the modal with null config when none is given', () => {
-    render(
+  it('opens the modal with null config when none is given', async () => {
+    await render(
       <BoostAIModalTouchable>
         <Text>open</Text>
       </BoostAIModalTouchable>
     );
-    fireEvent.press(screen.getByText('open'));
+    await fireEvent.press(screen.getByText('open'));
     expect(nativeBoostAI.openChatModal).toHaveBeenCalledWith(null, null);
   });
 });

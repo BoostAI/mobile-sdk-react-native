@@ -21,10 +21,13 @@ class of bug is caught at the cheapest layer that can see it.
 npm test               # jest
 npm run test:types     # type-check the tests (src/__tests__/tsconfig.json)
 npm run typescript     # type-check the library (tests excluded)
-npm run lint           # ESLint 9, eslint.config.js (@react-native/eslint-config 0.83 via FlatCompat)
+npm run lint           # ESLint 9, eslint.config.js (@react-native/eslint-config/flat 0.89)
 ```
 
-* Config: `jest.config.js` (preset `react-native`, RN 0.83). Babel options are inline
+* Config: `jest.config.js` (preset `@react-native/jest-preset`, RN 0.89; jest 29, which the preset is
+  built for). Tests use `@testing-library/react-native` 14, whose `render`/`renderHook`/`fireEvent`/`act`
+  are async, on `test-renderer`. Its host refs are not React Native instances, so
+  `components.test.tsx` gives each mounted host a tag through a `findNodeHandle` mock. Babel options are inline
   (`@react-native/babel-preset`, includes the codegen plugin for `*NativeComponent.ts`), so the tests do
   not depend on the root `babel.config.js`. That file uses the same preset; `bob build` ignores it
   (`configFile: false`), and the lint's Babel parser reads it for `.js` files.
@@ -127,9 +130,12 @@ outside `package.json#files` (not published; verified with `npm pack --dry-run`)
    s.test_spec 'Tests' do |t|
      t.source_files = 'ios-tests/**/*.swift'
      t.frameworks = 'XCTest'
+     t.dependency 'hermes-engine'
    end
    ```
-   Test specs inherit the parent's dependencies (BoostAI, React-Core) and are only built when a
+   Test specs inherit the parent's dependencies (BoostAI, React-Core). The bundle has no app host, so `hermes-engine` is a test dependency: React
+   Native 0.89's prebuilt `React.framework` links `hermesvm.framework`, and without it the bundle fails to
+   load (`Library not loaded: @rpath/hermesvm.framework/hermesvm`). Test specs are only built when a
    Podfile asks for them, so a consumer `pod install` is unaffected (verified with a packed copy
    that has no `ios-tests/`).
 2. Example `Podfile`: the pod is declared explicitly **before** `use_native_modules!` (autolinking
@@ -232,7 +238,7 @@ Legend: **J** = JS unit, **N** = native unit (A = Android, I = iOS), **D** = on-
 | `start(options\|null)` | ✔ | | 05, 06, 07 | | `null` = defaults; `skipWelcomeMessage:true` → 0 elements; `filterValues` applied before START; `language` falls back to custom config `startLanguage` |
 | `stop()` | ✔ | | 27 | | Resolves |
 | `resume(options\|null)` | ✔ | | 24, 25, 26 | | Returns history (`responses[]`); `{conversationId}` resumes that conversation; `skipWelcomeMessage` honoured |
-| `delete()` | ✔ | | 28 | | Resolves |
+| `deleteConversation()` / `delete()` | ✔ | | 28 | | Resolves. `delete()` is a JS alias; both call the native `deleteConversation` (not `delete`: a C++ keyword in pre-0.83 codegen output). The suite calls `delete()` |
 | `resetConversation()` | ✔ | | 23 | | Clears conversation id, user token, reference, last response (`resetConversationState`). Also leaves human chat (Android SDK 1.3.2 does it itself; the iOS wrapper adds it): polling stopped, suspension lifted, `virtual_agent`, `poll`/`pollValue`/`isBlocked` cleared. iOS verified in the human-chat queue: `isInHumanChat()` → false, no POLL afterwards; XCTest |
 | `sendMessage(text)` | ✔ | A | 09 | | Bot response with elements. A text longer than `maxInputChars` is not sent: rejects `SEND_ERROR` "Too many characters in message" plus one `onError` `BACKEND_ERROR` (iOS SDK behaviour; Android wrapper does the same check, counting UTF-16 units like the Android SDK's composer). Verified on Pixel 6 |
 | `actionButton(id)` | ✔ | | 10 | | Resolves next response |

@@ -399,7 +399,7 @@ class BoostAIModule(reactContext: ReactApplicationContext) :
         }
     }
 
-    override fun delete(promise: Promise) {
+    override fun deleteConversation(promise: Promise) {
         runOnMainThread {
             try {
                 ChatBackend.delete(listener = createMessageResponseListener(promise, "DELETE_ERROR"))

@@ -1,5 +1,48 @@
 # Changelog
 
+## Unreleased
+
+React Native 0.89 support. The library and the example app were moved from React Native 0.83 to 0.89.1.
+
+### Breaking / upgrade notes
+
+- **React Native ≥ 0.80** (was ≥ 0.76, which never worked). Verified: 0.89.1 (all test layers), and
+  0.80.3, 0.81.6 and 0.82.1 with the packed package in new template apps (install, type-check, iOS
+  simulator and Android Debug builds, `BoostAI.initialize()` resolving on an iOS simulator and a Pixel 6).
+  0.79 is not supported: its codegen cannot read `CodegenTypes.*` types, and the Android CMake setup
+  uses `target_compile_reactnative_options` (added in RN 0.80).
+- The native TurboModule method `delete` is now `deleteConversation`: React Native's codegen before 0.83
+  emits each spec method as a C++ method of the same name, and `delete` is a C++ keyword, so 0.80–0.82
+  builds failed. JS callers are unaffected: `BoostAI.delete()` still works and is now an alias of the new
+  `BoostAI.deleteConversation()`. Only code that calls the TurboModule directly must use the new name.
+- The codegen specs import `codegenNativeComponent` and `CodegenTypes` from `react-native` instead of deep
+  `react-native/Libraries/...` paths, which RN 0.89's TypeScript types no longer resolve. The generated
+  codegen schema is unchanged.
+- **Android:** React Native 0.89 apps need no Kotlin change: the template's Kotlin 2.3.21 meets the
+  SDK's **Kotlin ≥ 2.3.0** requirement. Apps on RN 0.80–0.88 still have to set `kotlinVersion` and a
+  versioned `kotlin-gradle-plugin`, and RN 0.80 apps compileSdk 36 (README → "Android requirements"). The library's fallbacks when the
+  app sets nothing are now compileSdk/targetSdk 37 and Kotlin 2.3.21 (RN 0.89's defaults); its standalone
+  build uses AGP 9.2.1. The library no longer calls `getDefaultProguardFile('proguard-android.txt')`,
+  which AGP 9 rejects.
+- **iOS:** deployment target unchanged (15.1, the same as React Native 0.89).
+- **Jest:** `lib/` now contains the TypeScript source of the native component specs (`*NativeComponent.ts`),
+  because react-native-builder-bob 0.44 keeps them for codegen. Jest setups that import this package
+  must transform it (README → "Jest").
+
+### Changed
+
+- Dev tooling: react-native 0.89.1, react 19.3.0, `@react-native/*` 0.89.1, `@react-native/jest-preset`
+  (replaces the `react-native` Jest preset), react-native-builder-bob 0.20 → 0.44 (its JSX output now uses
+  the automatic runtime), TypeScript 6, `@testing-library/react-native` 14 (async APIs, `test-renderer`),
+  ESLint 9 with `@react-native/eslint-config/flat` (no FlatCompat or overrides).
+- `NativeEventEmitter` is typed with the event payloads, as RN 0.89's types require.
+- XCTest spec: depends on `hermes-engine`, because React Native 0.89's prebuilt `React.framework` links
+  `hermesvm.framework` and the hostless test bundle must embed it.
+- Example app: React Native 0.89.1 template (Gradle 9.4.1, AGP 9.2.1, compileSdk/targetSdk 37,
+  edge-to-edge, `SceneDelegate` as in the template, prebuilt React Native core on iOS),
+  react-native-safe-area-context 5.11.1. The Podfile `fmt` patch for Xcode 26 is gone: RN 0.89 uses
+  prebuilt dependencies with fmt 12.1.
+
 ## 1.1.0
 
 Brings iOS and Android to feature parity with each other and with the native Boost.ai SDKs
@@ -9,11 +52,12 @@ Brings iOS and Android to feature parity with each other and with the native Boo
 
 - **Android: Kotlin ≥ 2.3.0 required.** The bundled Android SDK 1.3.2 is compiled with Kotlin 2.4.
   Set `kotlinVersion = "2.3.0"` (or newer) **and** a versioned `kotlin-gradle-plugin` classpath in
-  `android/build.gradle`, and use compileSdk ≥ 35. See README → "Android requirements".
+  `android/build.gradle`, and use compileSdk ≥ 36 (the SDK's AAR metadata requires it). See README →
+  "Android requirements".
 - **iOS: deployment target ≥ 15.1**, Boost.ai iOS SDK `~> 1.3`. CocoaPods Trunk is read-only (last
   `BoostAI` there: 1.3.4); pin newer SDK releases to the git tag in your Podfile (README → "iOS requirements").
-- **React Native ≥ 0.83 with the New Architecture** (peer dependency updated). Older versions cannot build the
-  module: React Native's codegen before 0.83 turns the `delete()` method into a C++ method named `delete`.
+- **React Native ≥ 0.80 with the New Architecture** (peer dependency updated; see the React Native 0.89 section
+  above for what was verified).
 - **iOS message payloads use camelCase keys** (e.g. `postedId`), matching the TypeScript types and
   Android. 1.0.0 emitted snake_case keys on iOS.
 - **Android UI event names are camelCase** (`chatPanelOpened`), matching the TypeScript `BoostAIEvent`

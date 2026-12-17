@@ -26,11 +26,17 @@ const flush = () => act(async () => {});
 
 describe('useBoostAI', () => {
   it('sets the language before and the user token after initialize, then exposes the server config', async () => {
-    const { result } = renderHook(() =>
+    // Keep initialize pending: the (async) render flushes promises that are already settled
+    let resolveInitialize: (config: ChatConfig) => void = () => {};
+    nativeBoostAI.initialize.mockImplementationOnce(
+      () => new Promise<ChatConfig>((resolve) => (resolveInitialize = resolve))
+    );
+    const { result } = await renderHook(() =>
       useBoostAI({ domain: 'sdk.boost.ai', languageCode: 'nb-NO', userToken: 'tok' })
     );
     expect(result.current.isInitialized).toBe(false);
 
+    await act(async () => resolveInitialize(fixtureConfig));
     await waitFor(() => expect(result.current.isInitialized).toBe(true));
 
     expect(nativeBoostAI.setLanguageCode).toHaveBeenCalledWith('nb-NO');
@@ -46,7 +52,7 @@ describe('useBoostAI', () => {
   });
 
   it('does not touch language/user token when not given', async () => {
-    const { result } = renderHook(() => useBoostAI({ domain: 'sdk.boost.ai' }));
+    const { result } = await renderHook(() => useBoostAI({ domain: 'sdk.boost.ai' }));
     await waitFor(() => expect(result.current.isInitialized).toBe(true));
     expect(nativeBoostAI.setLanguageCode).not.toHaveBeenCalled();
     expect(nativeBoostAI.setUserToken).not.toHaveBeenCalled();
@@ -59,7 +65,7 @@ describe('useBoostAI', () => {
         settings: { startLanguage: 'nb-NO' },
       },
     };
-    const { result } = renderHook(() => useBoostAI({ domain: 'sdk.boost.ai', customConfig }));
+    const { result } = await renderHook(() => useBoostAI({ domain: 'sdk.boost.ai', customConfig }));
     await waitFor(() => expect(result.current.isInitialized).toBe(true));
 
     expect(nativeBoostAI.setCustomConfig).toHaveBeenCalledWith(customConfig);
@@ -70,7 +76,7 @@ describe('useBoostAI', () => {
   });
 
   it('autoStart starts a conversation (null options) and stores the conversation id', async () => {
-    const { result } = renderHook(() => useBoostAI({ domain: 'sdk.boost.ai', autoStart: true }));
+    const { result } = await renderHook(() => useBoostAI({ domain: 'sdk.boost.ai', autoStart: true }));
     await waitFor(() => expect(result.current.conversationId).toBe('conv-1'));
     expect(nativeBoostAI.start).toHaveBeenCalledWith(null);
   });
@@ -78,31 +84,31 @@ describe('useBoostAI', () => {
   it('surfaces an initialize rejection as error', async () => {
     const failure = Object.assign(new Error('network'), { code: 'E_INIT' });
     nativeBoostAI.initialize.mockRejectedValueOnce(failure);
-    const { result } = renderHook(() => useBoostAI({ domain: 'sdk.boost.ai' }));
+    const { result } = await renderHook(() => useBoostAI({ domain: 'sdk.boost.ai' }));
     await waitFor(() => expect(result.current.error).toBe(failure));
     expect(result.current.isInitialized).toBe(false);
   });
 
   it('refreshes conversationId on the conversationIdChanged UI event', async () => {
-    const { result } = renderHook(() => useBoostAI({ domain: 'sdk.boost.ai' }));
+    const { result } = await renderHook(() => useBoostAI({ domain: 'sdk.boost.ai' }));
     await waitFor(() => expect(result.current.isInitialized).toBe(true));
     expect(result.current.conversationId).toBeNull();
 
     nativeBoostAI.getConversationId.mockResolvedValueOnce('conv-changed');
-    emitUIEvent('conversationIdChanged');
+    await emitUIEvent('conversationIdChanged');
     await waitFor(() => expect(result.current.conversationId).toBe('conv-changed'));
   });
 
   it('ignores other UI events', async () => {
-    const { result } = renderHook(() => useBoostAI({ domain: 'sdk.boost.ai' }));
+    const { result } = await renderHook(() => useBoostAI({ domain: 'sdk.boost.ai' }));
     await waitFor(() => expect(result.current.isInitialized).toBe(true));
-    emitUIEvent('chatPanelOpened');
+    await emitUIEvent('chatPanelOpened');
     await flush();
     expect(nativeBoostAI.getConversationId).not.toHaveBeenCalled();
   });
 
   it('start/resume/stop/sendMessage/resetConversation forward and track conversationId', async () => {
-    const { result } = renderHook(() => useBoostAI({ domain: 'sdk.boost.ai' }));
+    const { result } = await renderHook(() => useBoostAI({ domain: 'sdk.boost.ai' }));
     await waitFor(() => expect(result.current.isInitialized).toBe(true));
 
     await act(async () => {
@@ -111,7 +117,7 @@ describe('useBoostAI', () => {
     expect(nativeBoostAI.start).toHaveBeenCalledWith(null);
     expect(result.current.conversationId).toBe('conv-1');
 
-    act(() => result.current.resetConversation());
+    await act(() => result.current.resetConversation());
     expect(nativeBoostAI.resetConversation).toHaveBeenCalledTimes(1);
     expect(result.current.conversationId).toBeNull();
 
@@ -131,9 +137,9 @@ describe('useBoostAI', () => {
   });
 
   it('unsubscribes from UI events on unmount', async () => {
-    const { result, unmount } = renderHook(() => useBoostAI({ domain: 'sdk.boost.ai' }));
+    const { result, unmount } = await renderHook(() => useBoostAI({ domain: 'sdk.boost.ai' }));
     await waitFor(() => expect(result.current.isInitialized).toBe(true));
-    unmount();
+    await unmount();
     expect(nativeBoostAI.removeListeners).toHaveBeenCalledWith(1);
   });
 
@@ -143,7 +149,7 @@ describe('useBoostAI', () => {
   // initialize + setCustomConfig are called again, forever. Remove `.failing` once the hook
   // stabilises the dependency (e.g. JSON key / ref) or documents that callers must memoise.
   it('initializes once when customConfig is passed as an inline object', async () => {
-    renderHook(() =>
+    await renderHook(() =>
       useBoostAI({
         domain: 'sdk.boost.ai',
         customConfig: { chatPanel: { settings: { startLanguage: 'nb-NO' } } },
@@ -160,18 +166,24 @@ describe('useBoostAI', () => {
 
 describe('useBoostAIMessages', () => {
   it('loads the initial messages and appends onMessageReceived messages', async () => {
-    const { result } = renderHook(() => useBoostAIMessages());
+    // Keep getMessages pending: the (async) render flushes promises that are already settled
+    let resolveInitial: (v: APIMessage[]) => void = () => {};
+    nativeBoostAI.getMessages.mockImplementationOnce(
+      () => new Promise<APIMessage[]>((resolve) => (resolveInitial = resolve))
+    );
+    const { result } = await renderHook(() => useBoostAIMessages());
     expect(result.current.isLoading).toBe(true);
+    await act(async () => resolveInitial([fixtureMessage]));
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.messages).toEqual([fixtureMessage]);
 
     const incoming: APIMessage = { postedId: 7 };
-    emitMessage(incoming);
+    await emitMessage(incoming);
     expect(result.current.messages).toEqual([fixtureMessage, incoming]);
   });
 
   it('fetchInitial: false skips getMessages and is not loading', async () => {
-    const { result } = renderHook(() => useBoostAIMessages({ fetchInitial: false }));
+    const { result } = await renderHook(() => useBoostAIMessages({ fetchInitial: false }));
     expect(result.current.isLoading).toBe(false);
     await flush();
     expect(nativeBoostAI.getMessages).not.toHaveBeenCalled();
@@ -181,16 +193,16 @@ describe('useBoostAIMessages', () => {
   it('exposes a getMessages rejection as error', async () => {
     const failure = new Error('no conversation');
     nativeBoostAI.getMessages.mockRejectedValueOnce(failure);
-    const { result } = renderHook(() => useBoostAIMessages());
+    const { result } = await renderHook(() => useBoostAIMessages());
     await waitFor(() => expect(result.current.error).toBe(failure));
     expect(result.current.isLoading).toBe(false);
   });
 
   it('stops listening on unmount', async () => {
-    const { result, unmount } = renderHook(() => useBoostAIMessages({ fetchInitial: false }));
-    unmount();
+    const { result, unmount } = await renderHook(() => useBoostAIMessages({ fetchInitial: false }));
+    await unmount();
     expect(nativeBoostAI.removeListeners).toHaveBeenCalledWith(1);
-    emitMessage({ postedId: 1 });
+    await emitMessage({ postedId: 1 });
     expect(result.current.messages).toEqual([]);
   });
 
@@ -201,49 +213,49 @@ describe('useBoostAIMessages', () => {
     nativeBoostAI.getMessages.mockImplementationOnce(
       () => new Promise<APIMessage[]>((resolve) => (resolveInitial = resolve))
     );
-    const { result } = renderHook(() => useBoostAIMessages());
+    const { result } = await renderHook(() => useBoostAIMessages());
     const early: APIMessage = { postedId: 99 };
-    emitMessage(early);
+    await emitMessage(early);
     await act(async () => resolveInitial([fixtureMessage]));
     expect(result.current.messages).toContainEqual(early);
   });
 });
 
 describe('useBoostAIEvents', () => {
-  it('calls back with detail only for the subscribed event', () => {
+  it('calls back with detail only for the subscribed event', async () => {
     const cb = jest.fn();
-    renderHook(() => useBoostAIEvents('filterValuesChanged', cb));
-    emitUIEvent('chatPanelOpened');
-    emitUIEvent('filterValuesChanged', ['a', 'b']);
+    await renderHook(() => useBoostAIEvents('filterValuesChanged', cb));
+    await emitUIEvent('chatPanelOpened');
+    await emitUIEvent('filterValuesChanged', ['a', 'b']);
     expect(cb).toHaveBeenCalledTimes(1);
     expect(cb).toHaveBeenCalledWith(['a', 'b']);
   });
 
-  it('accepts an array of event types', () => {
+  it('accepts an array of event types', async () => {
     const cb = jest.fn();
     const types: BoostAIEvent[] = ['chatPanelOpened', 'chatPanelClosed'];
-    renderHook(() => useBoostAIEvents(types, cb));
-    emitUIEvent('chatPanelOpened');
-    emitUIEvent('messageSent');
-    emitUIEvent('chatPanelClosed');
+    await renderHook(() => useBoostAIEvents(types, cb));
+    await emitUIEvent('chatPanelOpened');
+    await emitUIEvent('messageSent');
+    await emitUIEvent('chatPanelClosed');
     expect(cb).toHaveBeenCalledTimes(2);
   });
 
-  it('unsubscribes on unmount', () => {
+  it('unsubscribes on unmount', async () => {
     const cb = jest.fn();
-    const { unmount } = renderHook(() => useBoostAIEvents('chatPanelOpened', cb));
-    unmount();
-    emitUIEvent('chatPanelOpened');
+    const { unmount } = await renderHook(() => useBoostAIEvents('chatPanelOpened', cb));
+    await unmount();
+    await emitUIEvent('chatPanelOpened');
     expect(cb).not.toHaveBeenCalled();
   });
 });
 
 describe('useBoostAIAllEvents', () => {
-  it('receives (event, detail) for every UI event', () => {
+  it('receives (event, detail) for every UI event', async () => {
     const cb = jest.fn();
-    renderHook(() => useBoostAIAllEvents(cb));
-    emitUIEvent('externalLinkClicked', 'https://boost.ai');
-    emitUIEvent('chatPanelMinimized');
+    await renderHook(() => useBoostAIAllEvents(cb));
+    await emitUIEvent('externalLinkClicked', 'https://boost.ai');
+    await emitUIEvent('chatPanelMinimized');
     expect(cb.mock.calls).toEqual([
       ['externalLinkClicked', 'https://boost.ai'],
       ['chatPanelMinimized', undefined],
