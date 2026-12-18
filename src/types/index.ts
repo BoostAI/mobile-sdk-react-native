@@ -10,3 +10,6 @@ export * from './Messages';
 
 // Event types
 export * from './Events';
+
+// Command option types
+export * from './Commands';

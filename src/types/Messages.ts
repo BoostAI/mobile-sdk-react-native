@@ -3,11 +3,15 @@
  * Mirrors the Kotlin SDK message structure
  */
 
-export type ChatStatus = 'virtual_agent' | 'in_human_chat_queue' | 'assigned_to_human';
+/**
+ * `'unknown'` is emitted when the server sends a status the native SDK does not recognise
+ * (native SDK >= 1.3). Leave the conversation in whatever mode it was already in.
+ */
+export type ChatStatus = 'virtual_agent' | 'in_human_chat_queue' | 'assigned_to_human' | 'unknown';
 export type SourceType = 'bot' | 'client';
 export type LinkType = 'action_link' | 'external_link';
 export type ElementType = 'text' | 'html' | 'image' | 'video' | 'json' | 'links' | 'unknown';
-export type FunctionType = 'approve' | 'deny';
+export type FunctionType = 'approve' | 'deny' | 'unknown';
 export type FeedbackValue = 'positive' | 'remove_positive' | 'negative' | 'remove_negative';
 
 export interface APIMessage {
@@ -26,8 +30,8 @@ export interface APIMessage {
 }
 
 export interface Response {
-  /** Unique response ID */
-  id: string | null;
+  /** Unique response ID (omitted when the server sends none) */
+  id?: string;
   /** Message source (bot or client) */
   source: SourceType;
   /** Language code (BCP-47) */
@@ -72,6 +76,8 @@ export interface Payload {
   json?: any;
   /** Links/buttons */
   links?: Link[];
+  /** Presentation hint from the server (e.g. a bubble style name) */
+  style?: string;
 }
 
 export interface Link {
@@ -98,10 +104,10 @@ export interface Link {
 }
 
 export interface ConversationResult {
-  /** Conversation ID */
-  id: string | null;
-  /** Conversation reference */
-  reference: string | null;
+  /** Conversation ID (omitted when the server sends none) */
+  id?: string;
+  /** Conversation reference (omitted when the server sends none) */
+  reference?: string;
   /** Conversation state */
   state: ConversationState;
 }
@@ -141,17 +147,31 @@ export interface ConversationStateFiles {
 }
 
 export interface SmartReply {
-  /** Smart reply options */
-  replies?: SmartReplyOption[];
+  /** Virtual-agent suggestions */
+  va: SmartReplyVA[];
+  /** Words the server considered important in the user input */
+  importantWords: SmartReplyImportantWords;
 }
 
-export interface SmartReplyOption {
-  /** Reply ID */
-  id: string;
-  /** Reply text */
-  text: string;
+export interface SmartReplyVA {
+  /** Links/buttons for this suggestion */
+  links: Link[];
+  /** Suggested message texts */
+  messages: string[];
+  /** Relevance score */
+  score: number;
+  /** Suggestion subtitle */
+  subTitle: string;
 }
 
+export interface SmartReplyImportantWords {
+  original: string[];
+  processed: string[];
+}
+
+/**
+ * @deprecated Not emitted by the SDK wrapper (files sent with `sendFiles` use `FileToSend`). Will be removed.
+ */
 export interface File {
   /** File name */
   filename: string;

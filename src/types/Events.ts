@@ -49,7 +49,7 @@ export interface ConfigReceivedEvent {
 export interface BackendEvent {
   /** Event type */
   type: string;
-  /** Event detail/payload */
+  /** Event detail/payload (`null` or absent when the backend sent none) */
   detail?: any;
 }
 
@@ -61,6 +61,8 @@ export interface ErrorEvent {
   error: string;
   /** Error code (optional) */
   code?: string;
+  /** Raw server response body, when the native SDK failed to parse it. Android only. */
+  body?: string;
 }
 
 /**
@@ -69,8 +71,18 @@ export interface ErrorEvent {
 export interface UIEvent {
   /** Event type */
   event: BoostAIEvent;
-  /** Event detail/payload */
+  /**
+   * Event detail/payload, passed through as-is when JSON-compatible
+   * (e.g. `string[]` for `filterValuesChanged`, a URL string for `externalLinkClicked`).
+   */
   detail?: any;
+}
+
+/**
+ * A link in a native chat panel matched `UrlHandlingConfig.interceptPatterns` and was not opened
+ */
+export interface UrlInterceptedEvent {
+  url: string;
 }
 
 /**
@@ -81,3 +93,4 @@ export type ConfigReceivedListener = (event: ConfigReceivedEvent) => void;
 export type BackendEventListener = (event: BackendEvent) => void;
 export type ErrorListener = (event: ErrorEvent) => void;
 export type UIEventListener = (event: UIEvent) => void;
+export type UrlInterceptedListener = (event: UrlInterceptedEvent) => void;

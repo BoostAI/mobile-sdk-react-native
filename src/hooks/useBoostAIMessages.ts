@@ -55,7 +55,15 @@ export function useBoostAIMessages(
       try {
         const initialMessages = await BoostAI.getMessages();
         if (mounted) {
-          setMessages(initialMessages);
+          // Keep messages that arrived via onMessageReceived while the fetch was pending,
+          // unless the native snapshot already contains them.
+          setMessages((received) => {
+            const known = new Set(initialMessages.map((m) => JSON.stringify(m)));
+            return [
+              ...initialMessages,
+              ...received.filter((m) => !known.has(JSON.stringify(m))),
+            ];
+          });
           setIsLoading(false);
         }
       } catch (err) {
