@@ -1,10 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 — 2026-12-18
 
-React Native 0.89 support. The library and the example app were moved from React Native 0.83 to 0.89.1.
+Feature parity between iOS and Android and with the native Boost.ai SDKs (iOS 1.3.x, Android 1.3.2), and
+React Native 0.89 support. Requires React Native ≥ 0.80 with the New Architecture.
 
-### Breaking / upgrade notes
+### React Native 0.89 support
+
+The library and the example app were moved from React Native 0.83 to 0.89.1.
+
+#### Breaking / upgrade notes
 
 - **React Native ≥ 0.80** (was ≥ 0.76, which never worked). Verified: 0.89.1 (all test layers), and
   0.80.3, 0.81.6 and 0.82.1 with the packed package in new template apps (install, type-check, iOS
@@ -29,7 +34,7 @@ React Native 0.89 support. The library and the example app were moved from React
   because react-native-builder-bob 0.44 keeps them for codegen. Jest setups that import this package
   must transform it (README → "Jest").
 
-### Changed
+#### Changed
 
 - Dev tooling: react-native 0.89.1, react 19.3.0, `@react-native/*` 0.89.1, `@react-native/jest-preset`
   (replaces the `react-native` Jest preset), react-native-builder-bob 0.20 → 0.44 (its JSX output now uses
@@ -43,12 +48,12 @@ React Native 0.89 support. The library and the example app were moved from React
   react-native-safe-area-context 5.11.1. The Podfile `fmt` patch for Xcode 26 is gone: RN 0.89 uses
   prebuilt dependencies with fmt 12.1.
 
-## 1.1.0
+### Native SDK parity
 
 Brings iOS and Android to feature parity with each other and with the native Boost.ai SDKs
 (iOS 1.3.x, Android 1.3.2).
 
-### Breaking / upgrade notes
+#### Breaking / upgrade notes
 
 - **Android: Kotlin ≥ 2.3.0 required.** The bundled Android SDK 1.3.2 is compiled with Kotlin 2.4.
   Set `kotlinVersion = "2.3.0"` (or newer) **and** a versioned `kotlin-gradle-plugin` classpath in
@@ -74,7 +79,7 @@ Brings iOS and Android to feature parity with each other and with the native Boo
 - Android `BoostAIAvatarView` without `avatarImageResource` shows the Boost.ai default agent image (as on iOS)
   instead of nothing.
 
-### Fixed
+#### Fixed
 
 - **iOS `setCustomConfig` / `openChatModal(customConfig)` now apply the config** (1.0.0 ignored it), incl.
   `chatPanel.header.filters.filterValues` and `settings.startLanguage`.
@@ -100,7 +105,7 @@ Brings iOS and Android to feature parity with each other and with the native Boo
   `useBoostAIMessages` keeps messages that arrive during the initial fetch; `useBoostAIEvents` no longer
   resubscribes on every render.
 
-### Added
+#### Added
 
 - Backend setters: `setCustomPayload`, `setFilterValues` (`null` clears), `setReference`, `setVanId`,
   `setSkill`, `setPollInterval`, `setClean`, `setAllowDeleteConversation`,
